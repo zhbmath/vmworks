@@ -1,0 +1,662 @@
+// Package store 实现基于 SQLite 的持久化存储。
+package store
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/zhbmath/vmworks/internal/idgen"
+	"github.com/zhbmath/vmworks/internal/protocol"
+)
+
+// ErrNotFound 表示记录不存在。
+var ErrNotFound = errors.New("记录不存在")
+
+const schema = `
+CREATE TABLE IF NOT EXISTS users (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	username      TEXT NOT NULL UNIQUE,
+	password_hash TEXT NOT NULL,
+	role          TEXT NOT NULL DEFAULT 'admin',
+	created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+	id         TEXT PRIMARY KEY,
+	user_id    INTEGER NOT NULL,
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	ip         TEXT NOT NULL DEFAULT '',
+	ua         TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS nodes (
+	id            TEXT PRIMARY KEY,
+	name          TEXT NOT NULL,
+	token_hash    TEXT NOT NULL UNIQUE,
+	hostname      TEXT NOT NULL DEFAULT '',
+	os            TEXT NOT NULL DEFAULT '',
+	arch          TEXT NOT NULL DEFAULT '',
+	kernel        TEXT NOT NULL DEFAULT '',
+	agent_version TEXT NOT NULL DEFAULT '',
+	address       TEXT NOT NULL DEFAULT '',
+	listen_addr   TEXT NOT NULL DEFAULT '',
+	mode          TEXT NOT NULL DEFAULT 'dial',
+	cpu           INTEGER NOT NULL DEFAULT 0,
+	mem_mb        INTEGER NOT NULL DEFAULT 0,
+	disk_gb       INTEGER NOT NULL DEFAULT 0,
+	disk_free_gb  INTEGER NOT NULL DEFAULT 0,
+	libvirt       INTEGER NOT NULL DEFAULT 0,
+	kvm           INTEGER NOT NULL DEFAULT 0,
+	hypervisor    TEXT NOT NULL DEFAULT '',
+	status        TEXT NOT NULL DEFAULT 'pending',
+	last_seen     INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL,
+	updated_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vms (
+	id           TEXT PRIMARY KEY,
+	node_id      TEXT NOT NULL,
+	name         TEXT NOT NULL,
+	uuid         TEXT NOT NULL DEFAULT '',
+	state        TEXT NOT NULL DEFAULT '',
+	vcpus        INTEGER NOT NULL DEFAULT 0,
+	memory_mb    INTEGER NOT NULL DEFAULT 0,
+	ip           TEXT NOT NULL DEFAULT '',
+	vnc_port     INTEGER NOT NULL DEFAULT 0,
+	os           TEXT NOT NULL DEFAULT '',
+	autostart    INTEGER NOT NULL DEFAULT 0,
+	ssh_user     TEXT NOT NULL DEFAULT '',
+	ssh_port     INTEGER NOT NULL DEFAULT 0,
+	rdp_port     INTEGER NOT NULL DEFAULT 0,
+	spice_port   INTEGER NOT NULL DEFAULT 0,
+	rustdesk_id  TEXT NOT NULL DEFAULT '',
+	notes        TEXT NOT NULL DEFAULT '',
+	updated_at   INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vms_node_name ON vms(node_id, name);
+
+CREATE TABLE IF NOT EXISTS events (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts      INTEGER NOT NULL,
+	level   TEXT NOT NULL DEFAULT 'info',
+	kind    TEXT NOT NULL DEFAULT '',
+	node_id TEXT NOT NULL DEFAULT '',
+	vm_id   TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+`
+
+// Store 是数据访问入口。
+type Store struct {
+	db   *sql.DB
+	path string
+}
+
+// User 是控制台用户。
+type User struct {
+	ID           int64  `json:"id"`
+	Username     string `json:"username"`
+	PasswordHash string `json:"-"`
+	Role         string `json:"role"`
+	CreatedAt    int64  `json:"created_at"`
+}
+
+// Node 是纳管的节点。
+type Node struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	TokenHash    string `json:"-"`
+	Hostname     string `json:"hostname"`
+	OS           string `json:"os"`
+	Arch         string `json:"arch"`
+	Kernel       string `json:"kernel"`
+	AgentVersion string `json:"agent_version"`
+	Address      string `json:"address"`
+	ListenAddr   string `json:"listen_addr"`
+	Mode         string `json:"mode"`
+	CPU          int    `json:"cpu"`
+	MemMB        int64  `json:"mem_mb"`
+	DiskGB       int64  `json:"disk_gb"`
+	DiskFreeGB   int64  `json:"disk_free_gb"`
+	Libvirt      bool   `json:"libvirt"`
+	KVM          bool   `json:"kvm"`
+	Hypervisor   string `json:"hypervisor"`
+	Status       string `json:"status"`
+	LastSeen     int64  `json:"last_seen"`
+	CreatedAt    int64  `json:"created_at"`
+	UpdatedAt    int64  `json:"updated_at"`
+}
+
+// VM 是虚拟机记录。
+type VM struct {
+	ID         string `json:"id"`
+	NodeID     string `json:"node_id"`
+	NodeName   string `json:"node_name,omitempty"`
+	Name       string `json:"name"`
+	UUID       string `json:"uuid"`
+	State      string `json:"state"`
+	VCPUs      int    `json:"vcpus"`
+	MemoryMB   int64  `json:"memory_mb"`
+	IP         string `json:"ip"`
+	VNCPort    int    `json:"vnc_port"`
+	OS         string `json:"os"`
+	Autostart  bool   `json:"autostart"`
+	SSHUser    string `json:"ssh_user"`
+	SSHPort    int    `json:"ssh_port"`
+	RDPPort    int    `json:"rdp_port"`
+	SpicePort  int    `json:"spice_port"`
+	RustdeskID string `json:"rustdesk_id"`
+	Notes      string `json:"notes"`
+	UpdatedAt  int64  `json:"updated_at"`
+}
+
+// Event 是操作与状态事件。
+type Event struct {
+	ID      int64  `json:"id"`
+	TS      int64  `json:"ts"`
+	Level   string `json:"level"`
+	Kind    string `json:"kind"`
+	NodeID  string `json:"node_id"`
+	VMID    string `json:"vm_id"`
+	Message string `json:"message"`
+}
+
+// Stats 是总览统计。
+type Stats struct {
+	NodesTotal  int `json:"nodes_total"`
+	NodesOnline int `json:"nodes_online"`
+	VMsTotal    int `json:"vms_total"`
+	VMsRunning  int `json:"vms_running"`
+}
+
+// Open 打开（必要时创建）数据库文件。
+func Open(path string) (*Store, error) {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("创建数据目录失败: %w", err)
+		}
+	}
+	dsn := "file:" + filepath.ToSlash(path) +
+		"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetConnMaxLifetime(0)
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("初始化表结构失败: %w", err)
+	}
+	return &Store{db: db, path: path}, nil
+}
+
+// Path 返回数据库文件路径。
+func (s *Store) Path() string { return s.path }
+
+// Close 关闭数据库。
+func (s *Store) Close() error { return s.db.Close() }
+
+func now() int64 { return time.Now().Unix() }
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// VMID 依据节点与虚拟机名生成稳定 ID。
+func VMID(nodeID, name string) string {
+	sum := sha256.Sum256([]byte(nodeID + "|" + name))
+	return hex.EncodeToString(sum[:8])
+}
+
+/* ---------------- 用户与会话 ---------------- */
+
+// CountUsers 返回用户数量。
+func (s *Store) CountUsers() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	return n, err
+}
+
+// CreateUser 创建用户。
+func (s *Store) CreateUser(username, passwordHash, role string) (*User, error) {
+	ts := now()
+	res, err := s.db.Exec(`INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?)`,
+		username, passwordHash, role, ts)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return &User{ID: id, Username: username, PasswordHash: passwordHash, Role: role, CreatedAt: ts}, nil
+}
+
+// UserByUsername 按用户名查询。
+func (s *Store) UserByUsername(username string) (*User, error) {
+	u := &User{}
+	err := s.db.QueryRow(`SELECT id,username,password_hash,role,created_at FROM users WHERE username=?`, username).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return u, err
+}
+
+// UserByID 按 ID 查询用户。
+func (s *Store) UserByID(id int64) (*User, error) {
+	u := &User{}
+	err := s.db.QueryRow(`SELECT id,username,password_hash,role,created_at FROM users WHERE id=?`, id).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return u, err
+}
+
+// UpdatePassword 更新口令哈希。
+func (s *Store) UpdatePassword(userID int64, passwordHash string) error {
+	_, err := s.db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, passwordHash, userID)
+	return err
+}
+
+// CreateSession 创建会话并返回会话 ID。
+func (s *Store) CreateSession(userID int64, ttl time.Duration, ip, ua string) (string, error) {
+	sid := idgen.Hex(32)
+	ts := now()
+	_, err := s.db.Exec(`INSERT INTO sessions(id,user_id,created_at,expires_at,ip,ua) VALUES(?,?,?,?,?,?)`,
+		sid, userID, ts, ts+int64(ttl.Seconds()), ip, ua)
+	return sid, err
+}
+
+// SessionUser 依据会话 ID 返回用户。
+func (s *Store) SessionUser(sid string) (*User, error) {
+	if sid == "" {
+		return nil, ErrNotFound
+	}
+	u := &User{}
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.created_at
+		FROM sessions s JOIN users u ON u.id=s.user_id
+		WHERE s.id=? AND s.expires_at>?`, sid, now()).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return u, err
+}
+
+// DeleteSession 删除会话。
+func (s *Store) DeleteSession(sid string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE id=?`, sid)
+	return err
+}
+
+// DeleteUserSessions 删除某用户的全部会话。
+func (s *Store) DeleteUserSessions(userID int64) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
+	return err
+}
+
+// PurgeExpiredSessions 清理过期会话。
+func (s *Store) PurgeExpiredSessions() error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at<?`, now())
+	return err
+}
+
+/* ---------------- 节点 ---------------- */
+
+// CreateNode 创建节点并返回一次性明文接入令牌。
+func (s *Store) CreateNode(name, mode, listenAddr string) (*Node, string, error) {
+	if mode == "" {
+		mode = "dial"
+	}
+	id := idgen.ShortID(12)
+	token := idgen.Hex(24)
+	ts := now()
+	_, err := s.db.Exec(`INSERT INTO nodes(id,name,token_hash,listen_addr,mode,status,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?)`, id, name, hashToken(token), listenAddr, mode, "pending", ts, ts)
+	if err != nil {
+		return nil, "", err
+	}
+	n, err := s.GetNode(id)
+	return n, token, err
+}
+
+const nodeColumns = `id,name,token_hash,hostname,os,arch,kernel,agent_version,address,listen_addr,mode,
+	cpu,mem_mb,disk_gb,disk_free_gb,libvirt,kvm,hypervisor,status,last_seen,created_at,updated_at`
+
+func scanNode(sc interface{ Scan(...any) error }) (*Node, error) {
+	n := &Node{}
+	var libvirt, kvm int
+	err := sc.Scan(&n.ID, &n.Name, &n.TokenHash, &n.Hostname, &n.OS, &n.Arch, &n.Kernel,
+		&n.AgentVersion, &n.Address, &n.ListenAddr, &n.Mode, &n.CPU, &n.MemMB, &n.DiskGB,
+		&n.DiskFreeGB, &libvirt, &kvm, &n.Hypervisor, &n.Status, &n.LastSeen, &n.CreatedAt, &n.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	n.Libvirt = libvirt != 0
+	n.KVM = kvm != 0
+	return n, nil
+}
+
+// GetNode 按 ID 查询节点。
+func (s *Store) GetNode(id string) (*Node, error) {
+	n, err := scanNode(s.db.QueryRow(`SELECT `+nodeColumns+` FROM nodes WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return n, err
+}
+
+// NodeByToken 按接入令牌查询节点。
+func (s *Store) NodeByToken(token string) (*Node, error) {
+	if token == "" {
+		return nil, ErrNotFound
+	}
+	n, err := scanNode(s.db.QueryRow(`SELECT `+nodeColumns+` FROM nodes WHERE token_hash=?`, hashToken(token)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return n, err
+}
+
+// ListNode 返回全部节点。
+func (s *Store) ListNode() ([]*Node, error) {
+	rows, err := s.db.Query(`SELECT ` + nodeColumns + ` FROM nodes ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]*Node, 0, 16)
+	for rows.Next() {
+		n, err := scanNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// UpdateNodeHost 更新节点的硬件与 agent 信息。hypervisor 为空时保留原值。
+func (s *Store) UpdateNodeHost(id string, h protocol.HostInfo, hypervisor string) error {
+	_, err := s.db.Exec(`UPDATE nodes SET hostname=?,os=?,arch=?,kernel=?,agent_version=?,
+		cpu=?,mem_mb=?,disk_gb=?,disk_free_gb=?,libvirt=?,kvm=?,
+		hypervisor=CASE WHEN ?<>'' THEN ? ELSE hypervisor END, updated_at=?
+		WHERE id=?`,
+		h.Hostname, h.OS, h.Arch, h.Kernel, h.AgentVersion,
+		h.CPUCores, h.MemTotalMB, h.DiskTotalGB, h.DiskFreeGB,
+		boolInt(h.Libvirt), boolInt(h.KVM), hypervisor, hypervisor, now(), id)
+	return err
+}
+
+// UpdateNodeStatus 更新节点在线状态。
+func (s *Store) UpdateNodeStatus(id, status string, lastSeen int64) error {
+	_, err := s.db.Exec(`UPDATE nodes SET status=?,last_seen=?,updated_at=? WHERE id=?`, status, lastSeen, now(), id)
+	return err
+}
+
+// TouchNode 更新心跳时间。
+func (s *Store) TouchNode(id string, lastSeen int64, diskFreeGB int64) error {
+	_, err := s.db.Exec(`UPDATE nodes SET last_seen=?,disk_free_gb=CASE WHEN ?>0 THEN ? ELSE disk_free_gb END,updated_at=? WHERE id=?`,
+		lastSeen, diskFreeGB, diskFreeGB, now(), id)
+	return err
+}
+
+// UpdateNodeSettings 更新可编辑的节点配置。
+func (s *Store) UpdateNodeSettings(id, name, listenAddr, mode string) error {
+	if mode == "" {
+		mode = "dial"
+	}
+	_, err := s.db.Exec(`UPDATE nodes SET name=?,listen_addr=?,mode=?,updated_at=? WHERE id=?`,
+		name, listenAddr, mode, now(), id)
+	return err
+}
+
+// UpdateNodeAddress 记录 agent 的来源地址。
+func (s *Store) UpdateNodeAddress(id, address string) error {
+	_, err := s.db.Exec(`UPDATE nodes SET address=?,updated_at=? WHERE id=?`, address, now(), id)
+	return err
+}
+
+// DeleteNode 删除节点及其虚拟机。
+func (s *Store) DeleteNode(id string) error {
+	if _, err := s.db.Exec(`DELETE FROM vms WHERE node_id=?`, id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM nodes WHERE id=?`, id)
+	return err
+}
+
+// MarkOffline 把超过阈值的在线节点标记为离线，返回受影响数量。
+func (s *Store) MarkOffline(before int64) (int64, error) {
+	res, err := s.db.Exec(`UPDATE nodes SET status='offline',updated_at=? WHERE status='online' AND last_seen<?`, now(), before)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+/* ---------------- 虚拟机 ---------------- */
+
+const vmColumns = `id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,
+	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,notes,updated_at`
+
+func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
+	v := &VM{}
+	var autostart int
+	err := sc.Scan(&v.ID, &v.NodeID, &v.Name, &v.UUID, &v.State, &v.VCPUs, &v.MemoryMB, &v.IP,
+		&v.VNCPort, &v.OS, &autostart, &v.SSHUser, &v.SSHPort, &v.RDPPort, &v.SpicePort,
+		&v.RustdeskID, &v.Notes, &v.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	v.Autostart = autostart != 0
+	return v, nil
+}
+
+// UpsertVMs 同步节点上报的虚拟机清单，并删除已消失的记录。
+func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	ts := now()
+	keep := make(map[string]bool, len(vms))
+	for _, v := range vms {
+		id := VMID(nodeID, v.Name)
+		keep[id] = true
+		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET
+				uuid=excluded.uuid, state=excluded.state, vcpus=excluded.vcpus,
+				memory_mb=excluded.memory_mb, ip=excluded.ip, vnc_port=excluded.vnc_port,
+				os=CASE WHEN excluded.os<>'' THEN excluded.os ELSE vms.os END,
+				autostart=excluded.autostart, updated_at=excluded.updated_at`,
+			id, nodeID, v.Name, v.UUID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS, boolInt(v.Autostart), ts)
+		if err != nil {
+			return err
+		}
+	}
+
+	rows, err := tx.Query(`SELECT id FROM vms WHERE node_id=?`, nodeID)
+	if err != nil {
+		return err
+	}
+	var stale []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		if !keep[id] {
+			stale = append(stale, id)
+		}
+	}
+	rows.Close()
+	for _, id := range stale {
+		if _, err := tx.Exec(`DELETE FROM vms WHERE id=?`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ListVMs 列出虚拟机；nodeID 为空表示全部。
+func (s *Store) ListVMs(nodeID string) ([]*VM, error) {
+	q := `SELECT ` + vmColumns + ` FROM vms`
+	var args []any
+	if nodeID != "" {
+		q += ` WHERE node_id=?`
+		args = append(args, nodeID)
+	}
+	q += ` ORDER BY node_id ASC, name ASC`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]*VM, 0, 32)
+	for rows.Next() {
+		v, err := scanVM(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// GetVM 按 ID 查询虚拟机。
+func (s *Store) GetVM(id string) (*VM, error) {
+	v, err := scanVM(s.db.QueryRow(`SELECT `+vmColumns+` FROM vms WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return v, err
+}
+
+// VMConnPatch 描述可编辑的连接参数。
+type VMConnPatch struct {
+	IP         *string `json:"ip"`
+	OS         *string `json:"os"`
+	SSHUser    *string `json:"ssh_user"`
+	SSHPort    *int    `json:"ssh_port"`
+	RDPPort    *int    `json:"rdp_port"`
+	SpicePort  *int    `json:"spice_port"`
+	RustdeskID *string `json:"rustdesk_id"`
+	Notes      *string `json:"notes"`
+}
+
+// UpdateVMConn 更新虚拟机连接参数。
+func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
+	cur, err := s.GetVM(id)
+	if err != nil {
+		return nil, err
+	}
+	if p.IP != nil {
+		cur.IP = strings.TrimSpace(*p.IP)
+	}
+	if p.OS != nil {
+		cur.OS = *p.OS
+	}
+	if p.SSHUser != nil {
+		cur.SSHUser = *p.SSHUser
+	}
+	if p.SSHPort != nil {
+		cur.SSHPort = *p.SSHPort
+	}
+	if p.RDPPort != nil {
+		cur.RDPPort = *p.RDPPort
+	}
+	if p.SpicePort != nil {
+		cur.SpicePort = *p.SpicePort
+	}
+	if p.RustdeskID != nil {
+		cur.RustdeskID = *p.RustdeskID
+	}
+	if p.Notes != nil {
+		cur.Notes = *p.Notes
+	}
+	_, err = s.db.Exec(`UPDATE vms SET ip=?,os=?,ssh_user=?,ssh_port=?,rdp_port=?,spice_port=?,
+		rustdesk_id=?,notes=?,updated_at=? WHERE id=?`,
+		cur.IP, cur.OS, cur.SSHUser, cur.SSHPort, cur.RDPPort, cur.SpicePort,
+		cur.RustdeskID, cur.Notes, now(), id)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetVM(id)
+}
+
+/* ---------------- 事件与统计 ---------------- */
+
+// AddEvent 记录一条事件。
+func (s *Store) AddEvent(level, kind, nodeID, vmID, message string) {
+	_, _ = s.db.Exec(`INSERT INTO events(ts,level,kind,node_id,vm_id,message) VALUES(?,?,?,?,?,?)`,
+		now(), level, kind, nodeID, vmID, message)
+}
+
+// ListEvents 返回最新事件。
+func (s *Store) ListEvents(limit int) ([]*Event, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.db.Query(`SELECT id,ts,level,kind,node_id,vm_id,message FROM events ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]*Event, 0, limit)
+	for rows.Next() {
+		e := &Event{}
+		if err := rows.Scan(&e.ID, &e.TS, &e.Level, &e.Kind, &e.NodeID, &e.VMID, &e.Message); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// Stats 返回总览统计。
+func (s *Store) Stats() (*Stats, error) {
+	st := &Stats{}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes`).Scan(&st.NodesTotal); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE status='online'`).Scan(&st.NodesOnline); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM vms`).Scan(&st.VMsTotal); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM vms WHERE state='running'`).Scan(&st.VMsRunning); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

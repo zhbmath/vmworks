@@ -1,0 +1,285 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zhbmath/vmworks/internal/protocol"
+)
+
+const maxVMsPerNode = 500
+
+func hasBinary(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
+// collectHost 采集主机信息。
+func collectHost(version string) protocol.HostInfo {
+	hn, _ := os.Hostname()
+	h := protocol.HostInfo{
+		Hostname:     hn,
+		OS:           runtime.GOOS,
+		Arch:         runtime.GOARCH,
+		CPUCores:     runtime.NumCPU(),
+		AgentVersion: version,
+		Kernel:       kernelVersion(),
+		MemTotalMB:   memTotalMB(),
+	}
+	total, free := diskUsage("/var/lib/libvirt")
+	if total == 0 {
+		total, free = diskUsage("/")
+	}
+	h.DiskTotalGB, h.DiskFreeGB = total, free
+	h.UptimeSec, h.Load1 = loadInfo()
+	h.Libvirt = hasBinary("virsh")
+	if _, err := os.Stat("/dev/kvm"); err == nil {
+		h.KVM = true
+	}
+	return h
+}
+
+// collectHeartbeat 采集心跳数据。
+func collectHeartbeat() protocol.Heartbeat {
+	_, free := diskUsage("/var/lib/libvirt")
+	if free == 0 {
+		_, free = diskUsage("/")
+	}
+	_, load1 := loadInfo()
+	return protocol.Heartbeat{
+		TS:         time.Now().Unix(),
+		Load1:      load1,
+		MemUsedMB:  memUsedMB(),
+		MemTotalMB: memTotalMB(),
+		DiskFreeGB: free,
+		VMsRunning: runningVMCount(),
+	}
+}
+
+// collectInventory 采集完整清单。
+func collectInventory(ctx context.Context, version string) protocol.Inventory {
+	host := collectHost(version)
+	inv := protocol.Inventory{TS: time.Now().Unix(), Host: host}
+	if !host.Libvirt {
+		inv.Hypervisor = "none"
+		return inv
+	}
+	vms, err := listVMs(ctx)
+	if err != nil {
+		inv.Hypervisor = "error"
+		inv.Error = err.Error()
+		return inv
+	}
+	inv.Hypervisor = "libvirt"
+	inv.VMs = vms
+	return inv
+}
+
+// listVMs 通过 virsh 列出全部虚拟机。
+func listVMs(parent context.Context) ([]protocol.VM, error) {
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
+	defer cancel()
+
+	out, err := runVirsh(ctx, "list", "--all", "--name")
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, line := range strings.Split(out, "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" {
+			continue
+		}
+		names = append(names, name)
+		if len(names) >= maxVMsPerNode {
+			break
+		}
+	}
+
+	vms := make([]protocol.VM, len(names))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		go func(i int, name string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			vms[i] = vmDetail(ctx, name)
+		}(i, name)
+	}
+	wg.Wait()
+
+	// 去掉采集失败的条目（名字保留，便于前端展示）。
+	live := make([]protocol.VM, 0, len(vms))
+	for _, v := range vms {
+		if v.Name != "" {
+			live = append(live, v)
+		}
+	}
+	return live, nil
+}
+
+func vmDetail(ctx context.Context, name string) protocol.VM {
+	v := protocol.VM{Name: name}
+	info, err := runVirsh(ctx, "dominfo", name)
+	if err != nil {
+		return v
+	}
+	kv := parseKV(info)
+	v.UUID = kv["UUID"]
+	v.State = kv["State"]
+	if n, err := strconv.Atoi(kv["CPU(s)"]); err == nil {
+		v.VCPUs = n
+	}
+	mem := kv["Max memory"]
+	if mem == "" {
+		mem = kv["Used memory"]
+	}
+	if mb := parseKiBToMB(mem); mb > 0 {
+		v.MemoryMB = mb
+	}
+	v.Autostart = strings.EqualFold(kv["Autostart"], "enable")
+	v.IP = vmIP(ctx, name)
+	v.VNCPort = vmVNCPort(ctx, name)
+	return v
+}
+
+func vmIP(ctx context.Context, name string) string {
+	iface, err := runVirsh(ctx, "domifaddr", name)
+	if err == nil {
+		if ip := firstIPv4(iface); ip != "" {
+			return ip
+		}
+	}
+	iface, err = runVirsh(ctx, "domifaddr", name, "--source", "arp")
+	if err != nil {
+		return ""
+	}
+	return firstIPv4(iface)
+}
+
+func vmVNCPort(ctx context.Context, name string) int {
+	out, err := runVirsh(ctx, "domdisplay", "--type", "vnc", name)
+	if err != nil {
+		return 0
+	}
+	out = strings.TrimSpace(out)
+	idx := strings.LastIndex(out, ":")
+	if idx < 0 {
+		return 0
+	}
+	p, err := strconv.Atoi(strings.TrimSpace(out[idx+1:]))
+	if err != nil {
+		return 0
+	}
+	return p
+}
+
+func vmState(ctx context.Context, name string) string {
+	info, err := runVirsh(ctx, "dominfo", name)
+	if err != nil {
+		return ""
+	}
+	return parseKV(info)["State"]
+}
+
+func runningVMCount() int {
+	if !hasBinary("virsh") {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	out, err := runVirsh(ctx, "list", "--name", "--state-running")
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func runVirsh(ctx context.Context, args ...string) (string, error) {
+	full := append([]string{"-c", "qemu:///system"}, args...)
+	cmd := exec.CommandContext(ctx, "virsh", full...)
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if ok := asExitError(err, &ee); ok {
+			msg := strings.TrimSpace(string(ee.Stderr))
+			if msg != "" {
+				return strings.TrimSpace(string(out)), fmt.Errorf("virsh %s: %s", args[0], msg)
+			}
+		}
+		return strings.TrimSpace(string(out)), fmt.Errorf("virsh %s: %w", args[0], err)
+	}
+	return string(out), nil
+}
+
+func parseKV(text string) map[string]string {
+	kv := make(map[string]string, 16)
+	for _, line := range strings.Split(text, "\n") {
+		idx := strings.Index(line, ":")
+		if idx <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:idx])
+		val := strings.TrimSpace(line[idx+1:])
+		if key != "" && val != "" {
+			kv[key] = val
+		}
+	}
+	return kv
+}
+
+func parseKiBToMB(v string) int64 {
+	fields := strings.Fields(v)
+	if len(fields) == 0 {
+		return 0
+	}
+	n, err := strconv.ParseInt(fields[0], 10, 64)
+	if err != nil {
+		return 0
+	}
+	unit := ""
+	if len(fields) > 1 {
+		unit = strings.ToLower(fields[1])
+	}
+	switch {
+	case strings.HasPrefix(unit, "k"):
+		return n / 1024
+	case strings.HasPrefix(unit, "m"):
+		return n
+	case strings.HasPrefix(unit, "g"):
+		return n * 1024
+	default:
+		return n / (1024 * 1024)
+	}
+}
+
+func firstIPv4(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		for _, f := range fields {
+			if strings.Contains(f, "/") && strings.Count(f, ".") == 3 {
+				ip := f[:strings.Index(f, "/")]
+				if strings.HasPrefix(ip, "127.") {
+					continue
+				}
+				return ip
+			}
+		}
+	}
+	return ""
+}
