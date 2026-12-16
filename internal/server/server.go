@@ -116,6 +116,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/nodes/{id}/connect", s.requireAuth(s.handleConnectNode))
 	s.mux.HandleFunc("POST /api/nodes/{id}/exec", s.requireAuth(s.handleNodeExec))
 	s.mux.HandleFunc("POST /api/nodes/{id}/inventory", s.requireAuth(s.handleNodeInventory))
+	s.mux.HandleFunc("POST /api/nodes/{id}/prepare", s.requireAuth(s.handleNodePrepare))
 	s.mux.HandleFunc("GET /api/nodes/{id}/terminal", s.requireAuth(s.handleNodeTerminal))
 
 	// 虚拟机

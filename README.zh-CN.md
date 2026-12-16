@@ -23,6 +23,7 @@
 | 远程终端 | 宿主机 Shell 与虚拟机 SSH 终端，都在浏览器内直接打开，流量经 agent 隧道穿透 |
 | 多协议连接 | 为每台虚机生成 **SSH / RDP / VNC / SPICE / RustDesk** 的连接地址与客户端命令，可下载 `.rdp` 文件 |
 | 中英文界面 | 控制台一键切换中文 / English |
+| 环境自检 | `--install` / 安装脚本自动检查 IOMMU、VFIO、qemu/libvirt、内核参数；`host-prepare` 一键补齐 |
 | 只读 MCP | 默认关闭，`--mcp` 开启后可用 Bearer Token 把集群接进 Claude Code 等 MCP 客户端 |
 | 审计事件 | 登录、节点上下线、命令执行、虚机操作全部记录在案 |
 
@@ -86,7 +87,16 @@ flowchart LR
 ------------------------------------------------------------
  请登录后立即修改密码 / please change the password after login
 ============================================================
+ 宿主机环境     : 通过 3 · 警告 5 · 失败 2（vmworks host-check 查看详情，vmworks host-prepare 自动配置）
+------------------------------------------------------------
+  [x] 虚拟化组件: 缺少: qemu-system-x86 libvirt-daemon-system libvirt-clients virtinst
+  [x] libvirtd 服务: 未运行
+  [x] /dev/kvm 可用: 未找到 /dev/kvm（检查 BIOS 虚拟化与 kvm 模块）
+  [!] 内核 IOMMU 参数: 当前内核参数缺少 amd_iommu=on iommu=pt
+------------------------------------------------------------
 ```
+
+> 安装结束时顺带做的这份**只读**环境体检不会改动系统；想让它自动补齐，见下文[宿主机环境检查与一键配置](#宿主机环境检查与一键配置)。
 
 ### 2. 一键部署（systemd 托管）
 
@@ -115,6 +125,40 @@ curl -fsSL http://192.168.0.1:8008/install.sh | sudo sh -s -- \
 agent 随后主动连回服务端，节点几秒内变为**在线**。
 
 节点只需满足：能访问服务端端口（默认 8008）；想采集虚拟机则安装 `libvirt-clients`（提供 `virsh`）。
+
+## 宿主机环境检查与一键配置
+
+`./vmworks --install ...`（以及 `scripts/install.sh`、节点安装脚本）在装完服务后会自动跑一次**只读**体检，
+把 BIOS / 内核 / 软件包三个层面的问题列出来；要真正落实，有下面几种方式：
+
+| 方式 | 命令 | 说明 |
+| --- | --- | --- |
+| 服务端本机检查 | `vmworks host-check [--json]` | 只读，逐项输出 `[ OK ] / [WARN] / [FAIL] / [SKIP]` |
+| 服务端本机配置 | `vmworks host-prepare [--reboot] [--host-user U] [--kargs a,b]` | 装包、写内核参数与模块、加组、启动 libvirtd |
+| 节点本机检查 | `vmworks-agent prepare` | agent 内置同一套逻辑，不依赖服务端 |
+| 节点本机配置 | `vmworks-agent prepare --apply [--reboot]` | 同上，执行修复 |
+| 节点安装脚本 | `curl .../install.sh \| sudo sh -s -- --server ... --token ... --prepare` | 装完 agent 立刻执行 `prepare --apply` |
+| 服务端安装脚本 | `scripts/install.sh --host-prepare` | 装完服务端立刻执行 `host-prepare` |
+| 控制台 | 节点 → 详情 → 「环境检查」/「一键配置」 | 经 WebSocket 下发，可逐台节点处理 |
+
+检查项与自动化能力：
+
+| 分组 | 检查项 | 自动修复 |
+| --- | --- | --- |
+| BIOS | CPU 虚拟化（SVM / VT-x）、IOMMU 分组、Re-Size BAR、ACS、AER | 否，只检查并给出 BIOS 菜单路径 |
+| 内核 | `amd_iommu=on` / `intel_iommu=on` + `iommu=pt`、`vfio-pci.ids=`、nouveau 黑名单 | 是，写入 `/etc/default/grub` 并重建 grub / initramfs |
+| 模块 | `/etc/modules-load.d/vfio.conf`（vfio、vfio_pci、vfio_iommu_type1、vfio_virqfd）、vfio_pci 是否已加载 | 是 |
+| 软件包 | qemu-system-x86、libvirt-daemon-system、libvirt-clients、bridge-utils、virtinst（rpm 系为 qemu-kvm、libvirt、virt-install…），以及 curl / wget / vim / htop / tmux 等 | 是，apt-get 或 dnf |
+| 服务 | libvirtd / virtqemud、`virsh -c qemu:///system list`、用户在 `libvirt,kvm` 组、`/dev/kvm` | 是，`usermod -aG` + `systemctl enable --now` |
+| 直通 | 每块 GPU 的 VID:PID、当前驱动、IOMMU 分组与同组设备 | 否，给出绑定建议 |
+
+要点：
+
+- 显卡 ID 由 `lspci -nn` 现场识别（例如 L20 `10de:26ba`、RTX 6000D `10de:2bb9`），再按 CPU 厂商选 `amd_iommu` 或 `intel_iommu`；
+- 改内核参数前先备份 `/etc/default/grub.vmworks.bak`，随后 `update-grub` / `grub2-mkconfig`，并 `update-initramfs -u`（rpm 系 `dracut -f`）；
+- 内核参数、模块、initramfs 的改动都需要**重启**才生效，报告里会标记 `needs_reboot`，只有显式加 `--reboot` 才会自动重启；
+- BIOS 项（Re-Size BAR、IOMMU 不要用 Auto、ACS、AER）无法由软件修改，报告只给菜单路径：`Advanced → PCI Subsystem Settings → Re-Size BAR Support`、`Advanced → CPU Configuration → SVM Mode`、`AMD CBS → NBIO Common Options → IOMMU/Security → IOMMU`、`AMD CBS → NBIO Common Options → PCIE → ACS Enable / Enable AER Cap`；
+- 非 Linux 平台（Windows / macOS）直接返回「宿主机环境检查仅支持 Linux」。
 
 ## 支持的协议
 
@@ -148,6 +192,9 @@ ws(s)://<server>/api/vms/<vm-id>/tunnel?proto=vnc&host=<ip>&port=5900
 vmworks --install --addr 192.168.0.1:8008      # 初始化并启动（默认本地安装）
 vmworks init --addr 0.0.0.0:8008               # 只初始化并打印密码（不启动服务）
 vmworks serve --addr 0.0.0.0:8008              # 启动服务
+vmworks host-check                            # 只读检查本机虚拟化 / GPU 直通环境
+vmworks host-prepare                          # 一键配置（装包、内核参数、vfio 模块、libvirtd、用户组）
+vmworks host-prepare --reboot --host-user ubuntu   # 配置完成后重启
 vmworks --mcp                                  # 启用只读 MCP 端点 /mcp
 vmworks --reset-password --user admin          # 重置管理员密码
 vmworks --version
@@ -166,6 +213,8 @@ vmworks --version
 ```bash
 vmworks-agent --server https://vm.example.com:8008 --token <token> --name gpu-node-01
 vmworks-agent --listen-addr 0.0.0.0:9000 --token <token>   # 节点无法外连时的兜底：服务端主动连入
+vmworks-agent prepare                                      # 只读检查本机虚拟化 / 直通环境
+vmworks-agent prepare --apply --reboot                     # 一键配置并重启
 ```
 
 ## API 概览
@@ -179,6 +228,7 @@ vmworks-agent --listen-addr 0.0.0.0:9000 --token <token>   # 节点无法外连�
 | GET/PATCH/DELETE | `/api/nodes/{id}` | 节点详情 / 修改 / 删除 |
 | POST | `/api/nodes/{id}/exec` | 在节点执行命令 |
 | POST | `/api/nodes/{id}/inventory` | 触发清单刷新 |
+| POST | `/api/nodes/{id}/prepare` | 宿主机环境检查 / 一键配置（body: `{"apply":false,"reboot":false}`） |
 | GET | `/api/nodes/{id}/terminal` | WebSocket：宿主机 Shell |
 | GET | `/api/vms` · `/api/vms/{id}` | 虚拟机列表 / 详情 |
 | PATCH | `/api/vms/{id}` | 修改连接参数（IP、SSH 用户/端口、RDP/SPICE 端口、RustDesk ID） |
@@ -227,6 +277,7 @@ cmd/vmworks-agent/      节点代理入口
 internal/protocol/      server ↔ agent 线协议（JSON 控制帧 + 二进制流帧）
 internal/hub/            连接中心：多路复用、请求/响应关联、TCP 隧道适配为 net.Conn
 internal/agent/          代理实现：外连/被动监听、心跳、清单、pty、命令执行、隧道
+internal/hostprep/       宿主机环境检查与一键配置（IOMMU / VFIO / qemu / libvirt / 用户组）
 internal/server/         HTTP/WS API、鉴权、终端、协议信息、MCP、静态资源
 internal/store/          SQLite 存储（用户、会话、节点、虚机、事件）
 internal/assets/         内嵌前端与 agent 二进制

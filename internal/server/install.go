@@ -20,6 +20,7 @@ SERVER_URL="${SERVER_URL:-{{SERVER_URL}}}"
 TOKEN="${TOKEN:-{{TOKEN}}}"
 AGENT_NAME="${AGENT_NAME:-$(hostname 2>/dev/null || echo node)}"
 INSECURE="${INSECURE:-0}"
+PREPARE="${PREPARE:-0}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -30,7 +31,8 @@ while [ $# -gt 0 ]; do
     --name)      AGENT_NAME="$2"; shift 2 ;;
     --name=*)    AGENT_NAME="${1#*=}"; shift ;;
     --insecure)  INSECURE=1; shift ;;
-    -h|--help)   echo "用法: $0 --server <url> --token <token> [--name <node>] [--insecure]"; exit 0 ;;
+    --prepare)   PREPARE=1; shift ;;
+    -h|--help)   echo "用法: $0 --server <url> --token <token> [--name <node>] [--insecure] [--prepare]"; exit 0 ;;
     --)          shift ;;
     *)           echo "未知参数: $1" >&2; exit 1 ;;
   esac
@@ -105,6 +107,16 @@ EOF
 else
   echo "==> 未检测到 systemd，请自行在后台启动："
   echo "    $BIN $ARGS"
+fi
+
+echo "==> 宿主机虚拟化环境检查（IOMMU / VFIO / qemu / libvirt）"
+if [ "$PREPARE" = "1" ]; then
+  echo "    按 --prepare 要求自动安装软件包并写入内核与模块配置 ..."
+  "$BIN" prepare --apply --user "${SUDO_USER:-root}" || true
+else
+  "$BIN" prepare || true
+  echo "    如需自动安装 qemu/libvirt、配置 IOMMU/VFIO 与内核参数，可执行："
+  echo "        $BIN prepare --apply"
 fi
 
 echo "==> 完成。回到控制台刷新节点列表即可看到该节点上线。"

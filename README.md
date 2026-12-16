@@ -25,6 +25,7 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
 | Web terminals | Host shell and VM SSH terminal, both in the browser, tunnelled through the agent |
 | Protocols | Per-VM **SSH / RDP / VNC / SPICE / RustDesk** connection URIs, client commands and `.rdp` download |
 | i18n | Chinese / English switch in the console |
+| Host self-check | `--install` / installer scripts check IOMMU, VFIO, qemu/libvirt and kernel args; `host-prepare` fixes them |
 | Read-only MCP | Off by default; `--mcp` enables `/mcp` with a Bearer token for Claude Code and friends |
 | Audit events | Logins, node up/down, command execution and VM operations |
 
@@ -67,7 +68,16 @@ VM network.
 ------------------------------------------------------------
  请登录后立即修改密码 / please change the password after login
 ============================================================
+ 宿主机环境     : 通过 3 · 警告 5 · 失败 2（vmworks host-check 查看详情，vmworks host-prepare 自动配置）
+------------------------------------------------------------
+  [x] 虚拟化组件: 缺少: qemu-system-x86 libvirt-daemon-system libvirt-clients virtinst
+  [x] libvirtd 服务: 未运行
+  [!] 内核 IOMMU 参数: 当前内核参数缺少 amd_iommu=on iommu=pt
+------------------------------------------------------------
 ```
+
+> The host check printed at the end of the install is **read-only**; see
+> [Host environment check & one-shot fix](#host-environment-check--one-shot-fix) to apply the fixes.
 
 ### One-line install (systemd)
 
@@ -91,6 +101,43 @@ curl -fsSL http://192.168.0.1:8008/install.sh | sudo sh -s -- \
 The agent is downloaded from the server itself (`/dl/vmworks-agent-linux-amd64`), installed as the
 `vmworks-agent` systemd service, and connects back within seconds. Install `libvirt-clients` (`virsh`)
 on the host if you want VM inventory.
+
+## Host environment check & one-shot fix
+
+`./vmworks --install ...` (as well as `scripts/install.sh` and the node install script) runs a **read-only**
+host check right after the install and prints what is missing at the BIOS / kernel / package level.
+To actually fix it, pick one of:
+
+| Where | Command | What it does |
+| --- | --- | --- |
+| Server, check | `vmworks host-check [--json]` | Read-only, prints `[ OK ] / [WARN] / [FAIL] / [SKIP]` per item |
+| Server, fix | `vmworks host-prepare [--reboot] [--host-user U] [--kargs a,b]` | Installs packages, writes kernel args + modules, adds groups, starts libvirtd |
+| Node, check | `vmworks-agent prepare` | Same logic, no server required |
+| Node, fix | `vmworks-agent prepare --apply [--reboot]` | Same, applies the fixes |
+| Node installer | `curl .../install.sh \| sudo sh -s -- --server ... --token ... --prepare` | Runs `prepare --apply` right after the agent is installed |
+| Server installer | `scripts/install.sh --host-prepare` | Runs `host-prepare` right after the server is installed |
+| Console | Node → detail → **Check** / **Fix all** | Sent over the node WebSocket, per node |
+
+Checks and what can be automated:
+
+| Group | Items | Auto-fix |
+| --- | --- | --- |
+| BIOS | CPU virtualization (SVM / VT-x), IOMMU groups, Re-Size BAR, ACS, AER | No — reported with the BIOS menu path |
+| Kernel | `amd_iommu=on` / `intel_iommu=on` + `iommu=pt`, `vfio-pci.ids=`, nouveau blacklist | Yes — writes `/etc/default/grub`, rebuilds grub + initramfs |
+| Modules | `/etc/modules-load.d/vfio.conf` (vfio, vfio_pci, vfio_iommu_type1, vfio_virqfd), whether `vfio_pci` is loaded | Yes |
+| Packages | qemu-system-x86, libvirt-daemon-system, libvirt-clients, bridge-utils, virtinst (rpm: qemu-kvm, libvirt, virt-install…), plus curl / wget / vim / htop / tmux | Yes — apt-get or dnf |
+| Service | libvirtd / virtqemud, `virsh -c qemu:///system list`, membership of `libvirt,kvm`, `/dev/kvm` | Yes — `usermod -aG` + `systemctl enable --now` |
+| Passthrough | Per-GPU VID:PID, current driver, IOMMU group and its neighbours | No — advice only |
+
+Notes:
+
+- GPU IDs come from `lspci -nn` at runtime (e.g. L20 `10de:26ba`, RTX 6000D `10de:2bb9`); `amd_iommu` or `intel_iommu` is chosen from the CPU vendor.
+- `/etc/default/grub` is backed up to `/etc/default/grub.vmworks.bak`, then `update-grub` / `grub2-mkconfig` and `update-initramfs -u` (`dracut -f` on rpm distros) run.
+- Kernel args, modules and initramfs need a **reboot**; the report sets `needs_reboot` and only `--reboot` actually reboots.
+- BIOS items (Re-Size BAR, IOMMU not-Auto, ACS, AER) cannot be changed by software — the report prints the menu path:
+  `Advanced → PCI Subsystem Settings → Re-Size BAR Support`, `Advanced → CPU Configuration → SVM Mode`,
+  `AMD CBS → NBIO Common Options → IOMMU/Security → IOMMU`, `AMD CBS → NBIO Common Options → PCIE → ACS Enable / Enable AER Cap`.
+- On Windows / macOS the check simply returns "Linux only".
 
 ## Protocols
 
@@ -120,6 +167,9 @@ ws(s)://<server>/api/vms/<vm-id>/tunnel?proto=vnc&host=<ip>&port=5900
 vmworks --install --addr 192.168.0.1:8008   # initialize and serve
 vmworks init --addr 0.0.0.0:8008            # initialize only (prints password)
 vmworks serve --addr 0.0.0.0:8008           # serve
+vmworks host-check                          # read-only host / GPU passthrough check
+vmworks host-prepare                        # fix: packages, kernel args, vfio modules, libvirtd, groups
+vmworks host-prepare --reboot --host-user ubuntu   # fix and reboot
 vmworks --mcp                               # enable read-only MCP
 vmworks --reset-password --user admin
 vmworks --version
@@ -128,6 +178,8 @@ vmworks --version
 ```bash
 vmworks-agent --server https://vm.example.com:8008 --token <token> --name gpu-node-01
 vmworks-agent --listen-addr 0.0.0.0:9000 --token <token>   # server dial-in fallback
+vmworks-agent prepare                                      # read-only host check
+vmworks-agent prepare --apply --reboot                     # fix and reboot
 ```
 
 ## API
@@ -140,6 +192,7 @@ vmworks-agent --listen-addr 0.0.0.0:9000 --token <token>   # server dial-in fall
 | GET/POST | `/api/nodes` | List / create node (returns join token and install command) |
 | GET/PATCH/DELETE | `/api/nodes/{id}` | Node detail / update / delete |
 | POST | `/api/nodes/{id}/exec` | Run a command on the node |
+| POST | `/api/nodes/{id}/prepare` | Host environment check / one-shot fix (`{"apply":false,"reboot":false}`) |
 | GET | `/api/nodes/{id}/terminal` | WS: host shell |
 | GET | `/api/vms` · `/api/vms/{id}` | VM list / detail |
 | PATCH | `/api/vms/{id}` | Update connection settings |
@@ -187,6 +240,7 @@ cmd/vmworks-agent/    agent entrypoint
 internal/protocol/    wire protocol
 internal/hub/         connection hub, request/response, TCP tunnel as net.Conn
 internal/agent/       agent runtime
+internal/hostprep/    host environment check / one-shot fix (IOMMU, VFIO, qemu, libvirt, groups)
 internal/server/      HTTP/WS API, auth, terminals, MCP, static files
 internal/store/       SQLite persistence
 internal/assets/      embedded UI and agent binaries

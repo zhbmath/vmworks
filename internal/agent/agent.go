@@ -23,6 +23,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/zhbmath/vmworks/internal/hostprep"
 	"github.com/zhbmath/vmworks/internal/protocol"
 )
 
@@ -368,6 +369,13 @@ func (s *session) handle(ctx context.Context, m protocol.Message) {
 			return
 		}
 		go s.runVMAction(ctx, m.ID, req)
+	case protocol.TypeHostPrepare:
+		var req protocol.HostPrepareReq
+		if err := m.Decode(&req); err != nil {
+			s.sendErr(m.ID, "参数错误: %v", err)
+			return
+		}
+		go s.runHostPrepare(ctx, m.ID, req)
 	case protocol.TypePTYOpen:
 		var req protocol.PTYOpen
 		_ = m.Decode(&req)
@@ -468,6 +476,23 @@ func (s *session) runVMAction(ctx context.Context, id string, req protocol.VMAct
 	})
 	// 状态变化后立即刷新清单。
 	s.sendInventory(ctx, "")
+}
+
+// runHostPrepare 检查 / 配置宿主机的 IOMMU、VFIO 直通环境。
+func (s *session) runHostPrepare(_ context.Context, id string, req protocol.HostPrepareReq) {
+	opts := hostprep.Options{Apply: req.Apply, Reboot: req.Reboot, User: req.User}
+	var rep *hostprep.Report
+	if opts.Apply {
+		rep = hostprep.Apply(opts)
+	} else {
+		rep = hostprep.Check(opts)
+	}
+	b, err := json.Marshal(rep)
+	if err != nil {
+		s.sendErr(id, "序列化环境报告失败: %v", err)
+		return
+	}
+	s.send(protocol.TypeHostPrepareResp, id, protocol.HostPrepareResp{Report: b, Applied: rep.Applied})
 }
 
 func (s *session) openPTY(id string, req protocol.PTYOpen) {

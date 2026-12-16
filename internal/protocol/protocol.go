@@ -15,24 +15,26 @@ import (
 type Type string
 
 const (
-	TypeHello        Type = "hello"
-	TypeWelcome      Type = "welcome"
-	TypeHeartbeat    Type = "heartbeat"
-	TypeInventory    Type = "inventory"
-	TypeInventoryReq Type = "inventory.req"
-	TypeExecReq      Type = "exec.req"
-	TypeExecResp     Type = "exec.resp"
-	TypeVMAction     Type = "vm.action"
-	TypeVMActionResp Type = "vm.action.resp"
-	TypePTYOpen      Type = "pty.open"
-	TypePTYResize    Type = "pty.resize"
-	TypePTYClose     Type = "pty.close"
-	TypeTunnelOpen   Type = "tunnel.open"
-	TypeTunnelReady  Type = "tunnel.ready"
-	TypeTunnelClose  Type = "tunnel.close"
-	TypePing         Type = "ping"
-	TypePong         Type = "pong"
-	TypeError        Type = "error"
+	TypeHello           Type = "hello"
+	TypeWelcome         Type = "welcome"
+	TypeHeartbeat       Type = "heartbeat"
+	TypeInventory       Type = "inventory"
+	TypeInventoryReq    Type = "inventory.req"
+	TypeExecReq         Type = "exec.req"
+	TypeExecResp        Type = "exec.resp"
+	TypeVMAction        Type = "vm.action"
+	TypeVMActionResp    Type = "vm.action.resp"
+	TypeHostPrepare     Type = "host.prepare"
+	TypeHostPrepareResp Type = "host.prepare.resp"
+	TypePTYOpen         Type = "pty.open"
+	TypePTYResize       Type = "pty.resize"
+	TypePTYClose        Type = "pty.close"
+	TypeTunnelOpen      Type = "tunnel.open"
+	TypeTunnelReady     Type = "tunnel.ready"
+	TypeTunnelClose     Type = "tunnel.close"
+	TypePing            Type = "ping"
+	TypePong            Type = "pong"
+	TypeError           Type = "error"
 )
 
 // Message 是控制消息信封。ID 用于把响应与请求、流关联起来。
@@ -177,6 +179,19 @@ type PTYResize struct {
 type TunnelOpen struct {
 	Host string `json:"host"`
 	Port int    `json:"port"`
+}
+
+// HostPrepareReq 请求节点检查 / 配置虚拟化宿主机环境（IOMMU、VFIO、软件包等）。
+type HostPrepareReq struct {
+	Apply  bool   `json:"apply"`
+	Reboot bool   `json:"reboot"`
+	User   string `json:"user,omitempty"`
+}
+
+// HostPrepareResp 返回宿主机环境报告，Report 为 internal/hostprep.Report 的 JSON。
+type HostPrepareResp struct {
+	Report  json.RawMessage `json:"report"`
+	Applied []string        `json:"applied,omitempty"`
 }
 
 // ErrShortFrame 表示二进制帧不完整。

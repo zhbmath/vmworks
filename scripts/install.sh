@@ -13,6 +13,7 @@ BASE_URL="${VMWORKS_DL:-https://github.com/zhbmath/vmworks/releases/latest/downl
 ADDR="${VMWORKS_ADDR:-0.0.0.0:8008}"
 DATA_DIR="${VMWORKS_DATA_DIR:-/var/lib/vmworks}"
 ENABLE_MCP=0
+HOST_PREPARE=0
 
 usage() {
   cat <<'USAGE'
@@ -22,6 +23,7 @@ vmworks 服务端安装脚本
   --data-dir <dir>     数据目录，默认 /var/lib/vmworks
   --dl <base-url>      二进制下载地址前缀
   --mcp                启用只读 MCP 端点
+  --host-prepare       同时检查并配置本机虚拟化 / GPU 直通环境
   -h, --help           显示帮助
 USAGE
 }
@@ -35,6 +37,7 @@ while [ $# -gt 0 ]; do
     --dl)        BASE_URL="$2"; shift 2 ;;
     --dl=*)      BASE_URL="${1#*=}"; shift ;;
     --mcp)       ENABLE_MCP=1; shift ;;
+    --host-prepare) HOST_PREPARE=1; shift ;;
     -h|--help)   usage; exit 0 ;;
     --)          shift ;;
     *)           echo "未知参数: $1" >&2; usage; exit 1 ;;
@@ -82,6 +85,15 @@ rm -f "$TMP"
 
 echo "==> 初始化并打印登录信息"
 "$BIN" init --addr "$ADDR" --data-dir "$DATA_DIR" $MCP_FLAG
+
+if [ "$HOST_PREPARE" = "1" ]; then
+  echo "==> 检查并配置本机虚拟化 / GPU 直通环境"
+  "$BIN" host-prepare --host-user "${SUDO_USER:-root}" || true
+else
+  echo "==> 本机虚拟化环境检查（不修改系统）"
+  "$BIN" host-check || true
+  echo "    如需自动安装 qemu/libvirt、配置 IOMMU/VFIO，可执行： $BIN host-prepare"
+fi
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
   echo "==> 安装 systemd 服务"

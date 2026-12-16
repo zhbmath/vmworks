@@ -477,6 +477,13 @@ async function openNodeDetail(id) {
               : `<div class="empty">${esc(t('vms.empty'))}</div>`
           }
         </div>
+        <div class="card-head" style="border-top:1px solid var(--border);padding-left:0">
+          ${esc(t('prep.title'))}
+          <div class="spacer"></div>
+          <button class="btn btn-sm" data-act="node-prepare" data-id="${n.id}" data-apply="0" ${data.online ? '' : 'disabled'}>${esc(t('prep.check'))}</button>
+          <button class="btn btn-sm btn-primary" data-act="node-prepare" data-id="${n.id}" data-apply="1" ${data.online ? '' : 'disabled'}>${esc(t('prep.apply'))}</button>
+        </div>
+        <div id="prep-result" class="mt8" style="margin-bottom:16px"></div>
         <div class="card-head" style="border-top:1px solid var(--border);padding-left:0">${esc(t('events.title'))}</div>
         <div class="table-wrap">
           ${
@@ -526,6 +533,106 @@ async function runNodeExec(id) {
   } catch (e) {
     out.textContent = e.message;
   }
+}
+
+/* ---------------- 宿主机环境检查 / 一键配置 ---------------- */
+
+const PREP_BADGE = {
+  ok: ['badge-running', 'prep.st_ok'],
+  warn: ['badge-paused', 'prep.st_warn'],
+  fail: ['badge-error', 'prep.st_fail'],
+  skip: ['badge-offline', 'prep.st_skip'],
+};
+
+function prepBadge(st) {
+  const b = PREP_BADGE[st] || PREP_BADGE.skip;
+  return `<span class="badge ${b[0]}">${esc(t(b[1]))}</span>`;
+}
+
+async function runPrepare(id, apply) {
+  const box = $('#prep-result');
+  if (!box) return;
+  if (apply && !window.confirm(t('prep.confirm'))) return;
+  box.innerHTML = `<div class="small mute">${esc(apply ? t('prep.applying') : t('prep.checking'))}</div>`;
+  try {
+    const res = await api('/api/nodes/' + id + '/prepare', { method: 'POST', body: { apply: !!apply } });
+    box.innerHTML = renderPrepReport(res.report || {});
+    if (apply) toast(t('prep.done'));
+  } catch (e) {
+    box.innerHTML = `<div class="small" style="color:var(--red)">${esc(e.message)}</div>`;
+  }
+}
+
+function renderPrepReport(rep) {
+  if (rep.supported === false) {
+    return `<div class="small mute">${esc(rep.message || t('prep.unsupported'))}</div>`;
+  }
+  const s = rep.summary || {};
+  const gpus = rep.gpus || [];
+  const items = rep.items || [];
+  const applied = rep.applied || [];
+  const gpuTable = gpus.length
+    ? `<div class="table-wrap" style="margin-bottom:12px">
+         <table class="table"><thead><tr>
+           <th>${esc(t('prep.gpu_addr'))}</th><th>${esc(t('prep.gpu_name'))}</th><th>VID:PID</th>
+           <th>${esc(t('prep.gpu_driver'))}</th><th>${esc(t('prep.gpu_group'))}</th>
+         </tr></thead><tbody>
+           ${gpus
+             .map(
+               (g) => `<tr><td class="mono small nowrap">${esc(g.address || '—')}</td><td class="small">${esc(g.name || '—')}</td>
+                 <td class="mono small nowrap">${esc(g.vid_pid || '—')}</td>
+                 <td class="small nowrap">${esc(g.driver || '—')}</td>
+                 <td class="mono small nowrap">${esc(g.iommu_group || '—')}</td></tr>`
+             )
+             .join('')}
+         </tbody></table></div>`
+    : '';
+  const itemRows = items
+    .map(
+      (it) => `<tr>
+        <td class="small">${esc(it.title)}</td>
+        <td class="nowrap">${prepBadge(it.status)}${
+        it.fixable ? ` <span class="small mute">${esc(t('prep.auto'))}</span>` : ''
+      }</td>
+        <td class="small">${esc(it.detail || '')}${
+        it.hint && it.status !== 'ok' && it.status !== 'skip'
+          ? `<div class="mute">→ ${esc(it.hint)}</div>`
+          : ''
+      }</td></tr>`
+    )
+    .join('');
+  return `
+    <div class="row" style="flex-wrap:wrap;gap:10px;margin-bottom:10px">
+      <span class="small">${prepBadge('ok')} ${s.ok || 0}</span>
+      <span class="small">${prepBadge('warn')} ${s.warn || 0}</span>
+      <span class="small">${prepBadge('fail')} ${s.fail || 0}</span>
+      <span class="small">${prepBadge('skip')} ${s.skip || 0}</span>
+      <div class="spacer"></div>
+      <span class="small mute">${esc([rep.os, rep.kernel].filter(Boolean).join(' / '))}</span>
+    </div>
+    <div class="kv" style="margin-bottom:12px">
+      <div class="k">CPU</div><div class="v small">${esc([rep.cpu_model, rep.cpu_vendor].filter(Boolean).join(' · ') || '—')}</div>
+      <div class="k">${esc(t('prep.virt'))}</div><div class="v small">${rep.virtualization ? 'yes' : 'no'}</div>
+      <div class="k">IOMMU</div><div class="v small">${rep.iommu_enabled ? 'on' : 'off'}</div>
+      <div class="k">${esc(t('prep.kernel_args'))}</div><div class="v mono small">${esc(rep.kernel_args || '—')}</div>
+    </div>
+    ${gpuTable}
+    <div class="table-wrap" style="max-height:300px;overflow:auto">
+      <table class="table"><thead><tr>
+        <th>${esc(t('prep.item'))}</th><th>${esc(t('prep.status'))}</th><th>${esc(t('prep.detail'))}</th>
+      </tr></thead><tbody>${itemRows || `<tr><td colspan="3" class="small mute">${esc(t('prep.empty'))}</td></tr>`}</tbody></table>
+    </div>
+    ${
+      applied.length
+        ? `<div class="small" style="margin-top:10px"><strong>${esc(t('prep.applied'))}</strong>
+             <ul style="margin:6px 0 0 18px">${applied.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div>`
+        : ''
+    }
+    ${
+      rep.needs_reboot
+        ? `<div class="small" style="margin-top:10px;color:var(--amber)">${esc(t('prep.reboot_hint'))}</div>`
+        : ''
+    }`;
 }
 
 /* ---------------- 虚拟机 ---------------- */
@@ -997,6 +1104,9 @@ document.addEventListener('click', async (ev) => {
       } catch (e) {
         toast(e.message, true);
       }
+      break;
+    case 'node-prepare':
+      runPrepare(id, target.dataset.apply === '1');
       break;
     case 'node-delete': {
       const name = target.dataset.name || '';

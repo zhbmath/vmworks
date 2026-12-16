@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/zhbmath/vmworks/internal/auth"
+	"github.com/zhbmath/vmworks/internal/hostprep"
 	"github.com/zhbmath/vmworks/internal/idgen"
 	"github.com/zhbmath/vmworks/internal/server"
 	"github.com/zhbmath/vmworks/internal/store"
@@ -70,6 +71,10 @@ func main() {
 	showVersion := fs.Bool("version", false, "打印版本号")
 	resetPw := fs.Bool("reset-password", false, "重置管理员密码")
 	adminUser := fs.String("user", "admin", "管理员用户名")
+	jsonOut := fs.Bool("json", false, "host-check / host-prepare 以 JSON 输出")
+	reboot := fs.Bool("reboot", false, "host-prepare 完成后重启宿主机")
+	hostUser := fs.String("host-user", "", "host-prepare 需要加入 libvirt/kvm 组的系统用户")
+	kargs := fs.String("kargs", "", "host-prepare 额外追加的内核参数（逗号分隔）")
 	fs.Usage = usage
 	fs.Parse(args) //nolint:errcheck
 
@@ -78,7 +83,7 @@ func main() {
 		return
 	}
 	switch cmd {
-	case "", "serve", "run", "install", "init":
+	case "", "serve", "run", "install", "init", "host-check", "host-prepare":
 	default:
 		fmt.Fprintf(os.Stderr, "未知子命令: %s\n\n", cmd)
 		usage()
@@ -89,6 +94,18 @@ func main() {
 	}
 	if cmd == "init" {
 		*initOnly = true
+	}
+	if cmd == "host-check" || cmd == "host-prepare" {
+		hopts := hostprep.Options{
+			Apply:  cmd == "host-prepare",
+			Reboot: *reboot,
+			User:   *hostUser,
+		}
+		if *kargs != "" {
+			hopts.ExtraArgs = strings.Split(*kargs, ",")
+		}
+		runHostCommand(hopts, *jsonOut)
+		return
 	}
 
 	opts := options{
@@ -116,6 +133,9 @@ func usage() {
 用法:
   vmworks --install --addr 192.168.0.1:8008   初始化本地安装并启动服务
   vmworks serve [--addr host:port] [--data-dir DIR]
+  vmworks init [--addr host:port]             仅初始化并打印登录信息
+  vmworks host-check                          检查本机虚拟化 / GPU 直通环境
+  vmworks host-prepare [--reboot --host-user U]  一键配置上述环境
   vmworks --reset-password [--user admin]
   vmworks --version
   vmworks --mcp                              启用只读 MCP 端点 /mcp
@@ -123,7 +143,57 @@ func usage() {
 说明:
   服务端把 Web 控制台、节点代理程序和集群状态（单个 SQLite 文件）打包在一起，
   安装完成后会在终端直接打印登录地址与管理员密码。
+  host-check / host-prepare 覆盖: CPU 虚拟化、IOMMU、Re-Size BAR / ACS / AER（BIOS 项检查）、
+  内核参数（amd_iommu / intel_iommu、iommu=pt、vfio-pci.ids）、vfio 模块、nouveau 黑名单、
+  qemu/libvirt 软件包、libvirtd 服务、libvirt/kvm 用户组与 /dev/kvm。
 `, version)
+}
+
+// runHostCommand 执行宿主机环境检查 / 配置并输出结果。
+func runHostCommand(opts hostprep.Options, asJSON bool) {
+	var rep *hostprep.Report
+	if opts.Apply {
+		rep = hostprep.Apply(opts)
+	} else {
+		rep = hostprep.Check(opts)
+	}
+	if asJSON {
+		b, err := json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "序列化失败: %v\n", err)
+			return
+		}
+		fmt.Println(string(b))
+		return
+	}
+	fmt.Print(hostprep.FormatText(rep))
+}
+
+// printHostSummary 在安装流程里打印一行宿主机环境摘要。
+func printHostSummary() {
+	rep := hostprep.Check(hostprep.Options{})
+	if !rep.Supported {
+		return
+	}
+	fmt.Printf(" 宿主机环境     : 通过 %d · 警告 %d · 失败 %d", rep.Summary.OK, rep.Summary.Warn, rep.Summary.Fail)
+	if rep.Summary.Warn+rep.Summary.Fail > 0 {
+		fmt.Print("（vmworks host-check 查看详情，vmworks host-prepare 自动配置）")
+	}
+	fmt.Println()
+	if rep.Summary.Warn+rep.Summary.Fail > 0 {
+		fmt.Println("------------------------------------------------------------")
+		for _, it := range rep.Items {
+			if it.Status == hostprep.StatusOK || it.Status == hostprep.StatusSkip {
+				continue
+			}
+			mark := "!"
+			if it.Status == hostprep.StatusFail {
+				mark = "x"
+			}
+			fmt.Printf("  [%s] %s: %s\n", mark, it.Title, it.Detail)
+		}
+		fmt.Println("------------------------------------------------------------")
+	}
 }
 
 func run(opts options) error {
@@ -212,6 +282,9 @@ func run(opts options) error {
 
 	if opts.install || password != "" {
 		printInstallBanner(cfg, dir, password)
+		if runtime.GOOS == "linux" {
+			printHostSummary()
+		}
 	} else {
 		printServeBanner(cfg, dir)
 	}

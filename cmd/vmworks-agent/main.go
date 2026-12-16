@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,15 +11,22 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/zhbmath/vmworks/internal/agent"
+	"github.com/zhbmath/vmworks/internal/hostprep"
 )
 
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "prepare" {
+		runPrepare(os.Args[2:])
+		return
+	}
+
 	fs := flag.NewFlagSet("vmworks-agent", flag.ExitOnError)
 	serverURL := fs.String("server", "", "服务端地址，例如 https://vm.example.com:8008")
 	token := fs.String("token", "", "节点接入令牌（控制台添加节点时生成）")
@@ -32,6 +40,7 @@ func main() {
 
 用法:
   vmworks-agent --server https://vm.example.com:8008 --token <token>
+  vmworks-agent prepare [--apply] [--reboot]   # 检查 / 配置本机虚拟化与 GPU 直通环境
   vmworks-agent --listen-addr 0.0.0.0:9000 --token <token>   # 被动监听模式
 
 可用参数:
@@ -73,5 +82,44 @@ func main() {
 	if err := ag.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		lg.Printf("退出: %v", err)
 		os.Exit(1)
+	}
+}
+
+// runPrepare 实现 `vmworks-agent prepare`：检查或配置宿主机直通环境。
+func runPrepare(args []string) {
+	fs := flag.NewFlagSet("vmworks-agent prepare", flag.ExitOnError)
+	apply := fs.Bool("apply", false, "执行修复（安装软件包、写内核参数与模块配置、启动 libvirtd）")
+	reboot := fs.Bool("reboot", false, "修复完成后重启宿主机")
+	user := fs.String("user", "", "需要加入 libvirt/kvm 组的系统用户（默认当前用户）")
+	kargs := fs.String("kargs", "", "额外内核参数（逗号分隔）")
+	asJSON := fs.Bool("json", false, "以 JSON 输出")
+	if err := fs.Parse(args); err != nil {
+		return
+	}
+
+	opts := hostprep.Options{Apply: *apply, Reboot: *reboot, User: *user}
+	if *kargs != "" {
+		opts.ExtraArgs = strings.Split(*kargs, ",")
+	}
+	var rep *hostprep.Report
+	if opts.Apply {
+		rep = hostprep.Apply(opts)
+	} else {
+		rep = hostprep.Check(opts)
+	}
+	if *asJSON {
+		b, err := json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "序列化失败: %v\n", err)
+			return
+		}
+		fmt.Println(string(b))
+		return
+	}
+	fmt.Print(hostprep.FormatText(rep))
+	if !rep.Supported || rep.Summary.Fail > 0 || rep.Summary.Warn > 0 {
+		if !opts.Apply && rep.Supported {
+			fmt.Println("提示: 加 --apply 可自动安装软件包并写入内核 / 模块配置")
+		}
 	}
 }
