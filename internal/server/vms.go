@@ -350,7 +350,7 @@ func buildProtocols(vm *store.VM) []protoView {
 	noHost := "未填写地址，且节点尚未上报虚机 IP（可在「连接设置」中手工填写）"
 	out := make([]protoView, 0, 5)
 
-	ssh := protoView{Name: "ssh", Host: sshHost, Port: sshPort, User: vm.SSHUser, Enabled: sshHost != ""}
+	ssh := protoView{Name: "ssh", Host: sshHost, Port: sshPort, User: vm.SSHUser, Enabled: sshHost != "", PasswordSet: vm.SSHPass != ""}
 	if sshHost != "" {
 		at := ""
 		if vm.SSHUser != "" {
@@ -384,7 +384,7 @@ func buildProtocols(vm *store.VM) []protoView {
 	}
 	out = append(out, rdp)
 
-	vnc := protoView{Name: "vnc", Host: vncHost, Port: vncPort, Enabled: vncHost != ""}
+	vnc := protoView{Name: "vnc", Host: vncHost, Port: vncPort, User: vm.VNCUser, Enabled: vncHost != ""}
 	if vncHost != "" {
 		vnc.URI = fmt.Sprintf("vnc://%s:%d", vncHost, vncPort)
 		vnc.Command = fmt.Sprintf("vncviewer %s:%d", vncHost, vncPort)
@@ -399,7 +399,7 @@ func buildProtocols(vm *store.VM) []protoView {
 	}
 	out = append(out, vnc)
 
-	spice := protoView{Name: "spice", Host: spiceHost, Port: spicePort, Enabled: spiceHost != ""}
+	spice := protoView{Name: "spice", Host: spiceHost, Port: spicePort, User: vm.SpiceUser, Enabled: spiceHost != ""}
 	if spiceHost != "" {
 		spice.URI = fmt.Sprintf("spice://%s:%d", spiceHost, spicePort)
 		spice.Command = fmt.Sprintf("remote-viewer spice://%s:%d", spiceHost, spicePort)

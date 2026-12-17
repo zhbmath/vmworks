@@ -427,7 +427,10 @@ func (s *Server) agentControl(c *hub.Conn, f hub.Frame) {
 		if err := f.Decode(&inv); err != nil {
 			return
 		}
-		_ = s.st.UpdateNodeHost(c.NodeID, inv.Host, inv.Hypervisor)
+		// 空上报（例如测试桩）不应把已有的主机信息覆盖成空值
+		if inv.Host.Hostname != "" {
+			_ = s.st.UpdateNodeHost(c.NodeID, inv.Host, inv.Hypervisor)
+		}
 		if err := s.st.UpsertVMs(c.NodeID, inv.VMs); err != nil {
 			s.log.Printf("保存节点 %s 的虚机清单失败: %v", c.NodeID, err)
 		}

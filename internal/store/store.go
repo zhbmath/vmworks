@@ -84,9 +84,12 @@ CREATE TABLE IF NOT EXISTS vms (
 	spice_port   INTEGER NOT NULL DEFAULT 0,
 	rustdesk_id  TEXT NOT NULL DEFAULT '',
 	ssh_host     TEXT NOT NULL DEFAULT '',
+	ssh_password TEXT NOT NULL DEFAULT '',
+	vnc_user     TEXT NOT NULL DEFAULT '',
 	vnc_host     TEXT NOT NULL DEFAULT '',
 	vnc_password TEXT NOT NULL DEFAULT '',
 	spice_host   TEXT NOT NULL DEFAULT '',
+	spice_user   TEXT NOT NULL DEFAULT '',
 	spice_password TEXT NOT NULL DEFAULT '',
 	rdp_host     TEXT NOT NULL DEFAULT '',
 	rdp_user     TEXT NOT NULL DEFAULT '',
@@ -182,8 +185,11 @@ type VM struct {
 	RustdeskID string `json:"rustdesk_id"`
 	// 以下为手工连接参数，agent 上报不会覆盖
 	SSHHost      string   `json:"ssh_host"`
+	SSHPass      string   `json:"ssh_password"`
+	VNCUser      string   `json:"vnc_user"`
 	VNCHost      string   `json:"vnc_host"`
 	VNCPass      string   `json:"vnc_password"`
+	SpiceUser    string   `json:"spice_user"`
 	SpiceHost    string   `json:"spice_host"`
 	SpicePass    string   `json:"spice_password"`
 	RDPHost      string   `json:"rdp_host"`
@@ -251,9 +257,12 @@ func Open(path string) (*Store, error) {
 func migrate(db *sql.DB) error {
 	cols := []struct{ name, typ string }{
 		{"ssh_host", "TEXT NOT NULL DEFAULT ''"},
+		{"ssh_password", "TEXT NOT NULL DEFAULT ''"},
+		{"vnc_user", "TEXT NOT NULL DEFAULT ''"},
 		{"vnc_host", "TEXT NOT NULL DEFAULT ''"},
 		{"vnc_password", "TEXT NOT NULL DEFAULT ''"},
 		{"spice_host", "TEXT NOT NULL DEFAULT ''"},
+		{"spice_user", "TEXT NOT NULL DEFAULT ''"},
 		{"spice_password", "TEXT NOT NULL DEFAULT ''"},
 		{"rdp_host", "TEXT NOT NULL DEFAULT ''"},
 		{"rdp_user", "TEXT NOT NULL DEFAULT ''"},
@@ -525,7 +534,7 @@ func (s *Store) MarkOffline(before int64) (int64, error) {
 
 const vmColumns = `id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,
 	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,
-	ssh_host,vnc_host,vnc_password,spice_host,spice_password,
+	ssh_host,ssh_password,vnc_user,vnc_host,vnc_password,spice_user,spice_host,spice_password,
 	rdp_host,rdp_user,rdp_password,rustdesk_host,rustdesk_port,rustdesk_password,
 	qga,disks,notes,updated_at`
 
@@ -535,7 +544,8 @@ func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	var disks string
 	err := sc.Scan(&v.ID, &v.NodeID, &v.Name, &v.UUID, &v.State, &v.VCPUs, &v.MemoryMB, &v.IP,
 		&v.VNCPort, &v.OS, &autostart, &v.SSHUser, &v.SSHPort, &v.RDPPort, &v.SpicePort,
-		&v.RustdeskID, &v.SSHHost, &v.VNCHost, &v.VNCPass, &v.SpiceHost, &v.SpicePass,
+		&v.RustdeskID, &v.SSHHost, &v.SSHPass, &v.VNCUser, &v.VNCHost, &v.VNCPass,
+		&v.SpiceUser, &v.SpiceHost, &v.SpicePass,
 		&v.RDPHost, &v.RDPUser, &v.RDPPass, &v.RustdeskHost, &v.RustdeskPort, &v.RustdeskPass,
 		&qga, &disks, &v.Notes, &v.UpdatedAt)
 	if err != nil {
@@ -648,9 +658,12 @@ type VMConnPatch struct {
 	Notes      *string `json:"notes"`
 
 	SSHHost      *string `json:"ssh_host"`
+	SSHPass      *string `json:"ssh_password"`
+	VNCUser      *string `json:"vnc_user"`
 	VNCHost      *string `json:"vnc_host"`
 	VNCPort      *int    `json:"vnc_port"`
 	VNCPass      *string `json:"vnc_password"`
+	SpiceUser    *string `json:"spice_user"`
 	SpiceHost    *string `json:"spice_host"`
 	SpicePass    *string `json:"spice_password"`
 	RDPHost      *string `json:"rdp_host"`
@@ -694,6 +707,12 @@ func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
 	if p.SSHHost != nil {
 		cur.SSHHost = strings.TrimSpace(*p.SSHHost)
 	}
+	if p.SSHPass != nil {
+		cur.SSHPass = *p.SSHPass
+	}
+	if p.VNCUser != nil {
+		cur.VNCUser = strings.TrimSpace(*p.VNCUser)
+	}
 	if p.VNCHost != nil {
 		cur.VNCHost = strings.TrimSpace(*p.VNCHost)
 	}
@@ -702,6 +721,9 @@ func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
 	}
 	if p.VNCPass != nil {
 		cur.VNCPass = *p.VNCPass
+	}
+	if p.SpiceUser != nil {
+		cur.SpiceUser = strings.TrimSpace(*p.SpiceUser)
 	}
 	if p.SpiceHost != nil {
 		cur.SpiceHost = strings.TrimSpace(*p.SpiceHost)
@@ -729,13 +751,13 @@ func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
 	}
 	_, err = s.db.Exec(`UPDATE vms SET ip=?,os=?,ssh_user=?,ssh_port=?,rdp_port=?,spice_port=?,
 		rustdesk_id=?,notes=?,
-		ssh_host=?,vnc_host=?,vnc_port=?,vnc_password=?,
-		spice_host=?,spice_password=?,rdp_host=?,rdp_user=?,rdp_password=?,
+		ssh_host=?,ssh_password=?,vnc_user=?,vnc_host=?,vnc_port=?,vnc_password=?,
+		spice_user=?,spice_host=?,spice_password=?,rdp_host=?,rdp_user=?,rdp_password=?,
 		rustdesk_host=?,rustdesk_port=?,rustdesk_password=?,updated_at=? WHERE id=?`,
 		cur.IP, cur.OS, cur.SSHUser, cur.SSHPort, cur.RDPPort, cur.SpicePort,
 		cur.RustdeskID, cur.Notes,
-		cur.SSHHost, cur.VNCHost, cur.VNCPort, cur.VNCPass,
-		cur.SpiceHost, cur.SpicePass, cur.RDPHost, cur.RDPUser, cur.RDPPass,
+		cur.SSHHost, cur.SSHPass, cur.VNCUser, cur.VNCHost, cur.VNCPort, cur.VNCPass,
+		cur.SpiceUser, cur.SpiceHost, cur.SpicePass, cur.RDPHost, cur.RDPUser, cur.RDPPass,
 		cur.RustdeskHost, cur.RustdeskPort, cur.RustdeskPass, now(), id)
 	if err != nil {
 		return nil, err

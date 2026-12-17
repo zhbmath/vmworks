@@ -842,50 +842,49 @@ async function vmView() {
   }
 
   if (state.tab === 'settings') {
+    // 每种协议统一为「地址 / 端口 / 账号 / 密码」四列，逐列对齐
     const row = (name, fields) => `
       <div class="conn-row">
-        <div class="conn-name">${name}</div>
+        <div class="conn-name">${esc(name)}</div>
         <div class="conn-fields">${fields}</div>
       </div>`;
-    const f = (label, id, val, ph, type) =>
-      `<label><span>${esc(label)}</span><input type="${type || 'text'}" id="${id}" value="${esc(val || '')}" placeholder="${esc(ph || '')}" /></label>`;
+    const f = (label, fname, id, val, ph, type) =>
+      `<label><span>${esc(label)}</span><input type="${type || 'text'}" name="${fname}" id="${id}" value="${esc(val || '')}" placeholder="${esc(ph || '')}" autocomplete="off" /></label>`;
+    const addr = (fname, id, val) => f(t('conn.field_host'), fname, id, val, t('conn.host_ph'));
+    const port = (fname, id, val, ph) => f(t('conn.field_port'), fname, id, val, ph, 'number');
+    const user = (fname, id, val, ph) => f(t('conn.field_user'), fname, id, val, ph);
+    const pass = (fname, id, val) =>
+      `<label><span>${esc(t('conn.field_password'))}</span><input type="password" name="${fname}" id="${id}" value="${esc(val || '')}" placeholder="${esc(t('conn.pass_ph'))}" autocomplete="new-password" /></label>`;
     return `
       <div class="panel">
         <div class="panel-head">${esc(t('conn.title'))}</div>
         <div class="panel-body">
           <div class="conn-rows">
-            ${row(
-              'SSH',
-              f(t('conn.field_ssh_user'), 'conn-ssh-user', vm.ssh_user, 'root') +
-                f(t('conn.field_host'), 'conn-ssh-host', vm.ssh_host, t('conn.host_ph')) +
-                f(t('conn.field_port'), 'conn-ssh-port', vm.ssh_port || '', '22', 'number')
-            )}
-            ${row(
-              'VNC',
-              f(t('conn.field_host'), 'conn-vnc-host', vm.vnc_host, t('conn.host_ph')) +
-                f(t('conn.field_port'), 'conn-vnc-port', vm.vnc_port || '', '5900', 'number') +
-                f(t('conn.field_password'), 'conn-vnc-pass', vm.vnc_password, t('conn.pass_ph'), 'password')
-            )}
-            ${row(
-              'SPICE',
-              f(t('conn.field_host'), 'conn-spice-host', vm.spice_host, t('conn.host_ph')) +
-                f(t('conn.field_port'), 'conn-spice-port', vm.spice_port || '', '5930', 'number') +
-                f(t('conn.field_password'), 'conn-spice-pass', vm.spice_password, t('conn.pass_ph'), 'password')
-            )}
-            ${row(
-              'RDP',
-              f(t('conn.field_host'), 'conn-rdp-host', vm.rdp_host, t('conn.host_ph')) +
-                f(t('conn.field_port'), 'conn-rdp-port', vm.rdp_port || '', '3389', 'number') +
-                f(t('conn.field_user'), 'conn-rdp-user', vm.rdp_user, 'Administrator') +
-                f(t('conn.field_password'), 'conn-rdp-pass', vm.rdp_password, t('conn.pass_ph'), 'password')
-            )}
-            ${row(
-              'RustDesk',
-              f(t('conn.field_host'), 'conn-rd-host', vm.rustdesk_host, t('conn.host_ph')) +
-                f(t('conn.field_port'), 'conn-rd-port', vm.rustdesk_port || '', '21118', 'number') +
-                f(t('conn.field_password'), 'conn-rd-pass', vm.rustdesk_password, t('conn.pass_ph'), 'password') +
-                f('ID', 'conn-rd-id', vm.rustdesk_id, '123456789')
-            )}
+            ${row('SSH',
+              addr('ssh_host', 'conn-ssh-host', vm.ssh_host) +
+                port('ssh_port', 'conn-ssh-port', vm.ssh_port || '', '22') +
+                user('ssh_user', 'conn-ssh-user', vm.ssh_user, 'root') +
+                pass('ssh_password', 'conn-ssh-pass', vm.ssh_password))}
+            ${row('VNC',
+              addr('vnc_host', 'conn-vnc-host', vm.vnc_host) +
+                port('vnc_port', 'conn-vnc-port', vm.vnc_port || '', '5900') +
+                user('vnc_user', 'conn-vnc-user', vm.vnc_user, '—') +
+                pass('vnc_password', 'conn-vnc-pass', vm.vnc_password))}
+            ${row('SPICE',
+              addr('spice_host', 'conn-spice-host', vm.spice_host) +
+                port('spice_port', 'conn-spice-port', vm.spice_port || '', '5930') +
+                user('spice_user', 'conn-spice-user', vm.spice_user, '—') +
+                pass('spice_password', 'conn-spice-pass', vm.spice_password))}
+            ${row('RDP',
+              addr('rdp_host', 'conn-rdp-host', vm.rdp_host) +
+                port('rdp_port', 'conn-rdp-port', vm.rdp_port || '', '3389') +
+                user('rdp_user', 'conn-rdp-user', vm.rdp_user, 'Administrator') +
+                pass('rdp_password', 'conn-rdp-pass', vm.rdp_password))}
+            ${row('RUSTDESK',
+              addr('rustdesk_host', 'conn-rd-host', vm.rustdesk_host) +
+                port('rustdesk_port', 'conn-rd-port', vm.rustdesk_port || '', '21118') +
+                user('rustdesk_id', 'conn-rd-id', vm.rustdesk_id, '123456789') +
+                pass('rustdesk_password', 'conn-rd-pass', vm.rustdesk_password))}
           </div>
           <div class="grid-2" style="margin-top:14px">
             <div class="field"><label>${esc(t('conn.field_ip'))}</label><input type="text" id="vm-ip" value="${esc(vm.ip || '')}" placeholder="192.168.122.10" /></div>
@@ -1524,9 +1523,12 @@ async function saveVMSettings(id) {
         ssh_user: val('#conn-ssh-user'),
         ssh_host: val('#conn-ssh-host'),
         ssh_port: num('#conn-ssh-port'),
+        ssh_password: val('#conn-ssh-pass'),
+        vnc_user: val('#conn-vnc-user'),
         vnc_host: val('#conn-vnc-host'),
         vnc_port: num('#conn-vnc-port'),
         vnc_password: val('#conn-vnc-pass'),
+        spice_user: val('#conn-spice-user'),
         spice_host: val('#conn-spice-host'),
         spice_port: num('#conn-spice-port'),
         spice_password: val('#conn-spice-pass'),
