@@ -24,6 +24,12 @@ const (
 	TypeExecResp        Type = "exec.resp"
 	TypeVMAction        Type = "vm.action"
 	TypeVMActionResp    Type = "vm.action.resp"
+	TypeVMCreate        Type = "vm.create"
+	TypeVMCreateResp    Type = "vm.create.resp"
+	TypeVMDelete        Type = "vm.delete"
+	TypeVMDeleteResp    Type = "vm.delete.resp"
+	TypeVMQGA           Type = "vm.qga"
+	TypeVMQGAResp       Type = "vm.qga.resp"
 	TypeHostPrepare     Type = "host.prepare"
 	TypeHostPrepareResp Type = "host.prepare.resp"
 	TypePTYOpen         Type = "pty.open"
@@ -105,15 +111,57 @@ type Hello struct {
 
 // VM 是节点上的虚拟机快照。
 type VM struct {
-	Name      string `json:"name"`
-	UUID      string `json:"uuid"`
-	State     string `json:"state"`
-	VCPUs     int    `json:"vcpus"`
-	MemoryMB  int64  `json:"memory_mb"`
-	IP        string `json:"ip"`
-	VNCPort   int    `json:"vnc_port"`
-	OS        string `json:"os"`
-	Autostart bool   `json:"autostart"`
+	Name      string   `json:"name"`
+	UUID      string   `json:"uuid"`
+	State     string   `json:"state"`
+	VCPUs     int      `json:"vcpus"`
+	MemoryMB  int64    `json:"memory_mb"`
+	IP        string   `json:"ip"`
+	VNCPort   int      `json:"vnc_port"`
+	OS        string   `json:"os"`
+	Autostart bool     `json:"autostart"`
+	Disks     []string `json:"disks,omitempty"`    // 磁盘文件路径（不含光驱）
+	Networks  []string `json:"networks,omitempty"` // 挂载的网桥设备名或 libvirt 网络名
+	QGA       bool     `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
+}
+
+// Bridge 是宿主机上的网桥（libvirt 网络或纯内核网桥）。
+type Bridge struct {
+	Name      string   `json:"name"`           // 展示名：libvirt 网络名或网桥名
+	Device    string   `json:"device"`         // 网桥设备，例如 br0 / virbr0
+	Type      string   `json:"type"`           // network（libvirt 网络）/ bridge（内核网桥）
+	Mode      string   `json:"mode,omitempty"` // nat / route / bridge / isolated
+	Active    bool     `json:"active"`
+	Autostart bool     `json:"autostart"`
+	STP       bool     `json:"stp,omitempty"`
+	Subnet    string   `json:"subnet,omitempty"` // 例如 192.168.122.1/24
+	DHCP      string   `json:"dhcp,omitempty"`   // 例如 192.168.122.2-192.168.122.254
+	VMs       []string `json:"vms,omitempty"`    // 挂在该网桥 / 网络上的虚拟机
+	Addresses []string `json:"addresses,omitempty"`
+}
+
+// Volume 是存储池里的卷。
+type Volume struct {
+	Name       string `json:"name"`
+	Path       string `json:"path"`
+	Format     string `json:"format"`
+	CapacityGB int64  `json:"capacity_gb"`
+	AllocGB    int64  `json:"alloc_gb"`
+}
+
+// Pool 是宿主机上的存储（libvirt 存储池或探测到的本地目录 / LVM / NFS）。
+type Pool struct {
+	Name       string   `json:"name"`
+	Type       string   `json:"type"`   // dir / logical / netfs / fs / iscsi / disk
+	Target     string   `json:"target"` // 目录或挂载点
+	Source     string   `json:"source,omitempty"`
+	State      string   `json:"state"`
+	Autostart  bool     `json:"autostart"`
+	Managed    bool     `json:"managed"` // true=libvirt 存储池，false=宿主机探测
+	CapacityGB int64    `json:"capacity_gb"`
+	AllocGB    int64    `json:"alloc_gb"`
+	AvailGB    int64    `json:"avail_gb"`
+	Volumes    []Volume `json:"volumes,omitempty"`
 }
 
 // Inventory 是节点上报的清单。
@@ -122,6 +170,8 @@ type Inventory struct {
 	Hypervisor string   `json:"hypervisor"`
 	Host       HostInfo `json:"host"`
 	VMs        []VM     `json:"vms"`
+	Bridges    []Bridge `json:"bridges,omitempty"`
+	Pools      []Pool   `json:"pools,omitempty"`
 	Error      string   `json:"error,omitempty"`
 }
 
@@ -160,6 +210,63 @@ type VMActionResp struct {
 	ExitCode int    `json:"exit_code"`
 	Output   string `json:"output"`
 	State    string `json:"state"`
+}
+
+// VMCreateReq 请求在节点上创建一台虚拟机。
+type VMCreateReq struct {
+	Name       string `json:"name"`
+	VCPUs      int    `json:"vcpus"`
+	MemoryMB   int64  `json:"memory_mb"`
+	DiskSizeGB int64  `json:"disk_size_gb"`
+	DiskPath   string `json:"disk_path,omitempty"` // 留空则由节点在存储池目录里生成
+	Pool       string `json:"pool,omitempty"`      // 存储池名（决定默认磁盘目录）
+	ISO        string `json:"iso,omitempty"`       // 安装 ISO（可选）
+	OSVariant  string `json:"os_variant,omitempty"`
+	Network    string `json:"network,omitempty"` // 网桥设备名或 libvirt 网络名
+	MAC        string `json:"mac,omitempty"`
+	Autostart  bool   `json:"autostart"`
+	Start      bool   `json:"start"`
+}
+
+// VMCreateResp 是创建虚拟机的结果。
+type VMCreateResp struct {
+	ExitCode int    `json:"exit_code"`
+	Output   string `json:"output"`
+	Name     string `json:"name"`
+	DiskPath string `json:"disk_path"`
+	State    string `json:"state"`
+}
+
+// VMDeleteReq 请求删除虚拟机；RemoveDisks=true 时连同磁盘文件一起删除。
+type VMDeleteReq struct {
+	Name        string `json:"name"`
+	RemoveDisks bool   `json:"remove_disks"`
+	Force       bool   `json:"force"`
+}
+
+// VMDeleteResp 是删除虚拟机的结果。
+type VMDeleteResp struct {
+	ExitCode int      `json:"exit_code"`
+	Output   string   `json:"output"`
+	Removed  []string `json:"removed,omitempty"` // 已删除的磁盘文件
+}
+
+// QGAReq 请求检查或安装 qemu-guest-agent。
+type QGAReq struct {
+	Action string `json:"action"` // status / install
+	Name   string `json:"name"`
+	OSType string `json:"os_type,omitempty"` // linux / windows
+	Attach bool   `json:"attach,omitempty"`  // install 时是否自动附加 virtio-win ISO
+	ISO    string `json:"iso,omitempty"`
+}
+
+// QGAResp 是 qemu-guest-agent 检测 / 安装结果。
+type QGAResp struct {
+	Configured bool   `json:"configured"` // 虚机 XML 中是否存在 qga 通道
+	Running    bool   `json:"running"`    // guest-ping 是否成功（即 guest 内已安装并运行）
+	ExitCode   int    `json:"exit_code"`
+	Output     string `json:"output"`
+	Hint       string `json:"hint,omitempty"`
 }
 
 // PTYOpen 请求打开一个终端。

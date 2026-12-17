@@ -136,6 +136,164 @@ func (s *Server) handleVMAction(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, resp)
 }
 
+/* ---------------- 虚拟机生命周期 ---------------- */
+
+// handleCreateVM 在指定节点上创建一台虚拟机。
+func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
+	nodeID := r.PathValue("id")
+	node, err := s.st.GetNode(nodeID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "节点不存在")
+		return
+	}
+	var req protocol.VMCreateReq
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeErr(w, http.StatusBadRequest, "虚机名不能为空")
+		return
+	}
+	c, ok := s.h.Get(nodeID)
+	if !ok {
+		writeErr(w, http.StatusConflict, "节点离线，无法创建虚拟机")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 320*time.Second)
+	defer cancel()
+	frame, err := c.Call(ctx, protocol.TypeVMCreate, req, 310*time.Second)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "创建虚拟机失败: %v", err)
+		return
+	}
+	var resp protocol.VMCreateResp
+	if err := frame.Decode(&resp); err != nil {
+		writeErr(w, http.StatusBadGateway, "解析响应失败: %v", err)
+		return
+	}
+	level := "info"
+	if resp.ExitCode != 0 {
+		level = "warn"
+	}
+	s.st.AddEvent(level, "vm.create", nodeID, "",
+		fmt.Sprintf("%s 在节点 %s 创建虚拟机 %s (exit %d)", s.clientName(r), node.Name, req.Name, resp.ExitCode))
+	_ = c.Send(protocol.TypeInventoryReq, "", nil)
+	writeOK(w, resp)
+}
+
+type deleteVMReq struct {
+	RemoveDisks bool `json:"remove_disks"`
+	Force       bool `json:"force"`
+}
+
+// handleDeleteVM 删除虚拟机；remove_disks=true 时连带删除 qcow2 磁盘文件。
+func (s *Server) handleDeleteVM(w http.ResponseWriter, r *http.Request) {
+	vm, node, err := s.loadVM(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "虚拟机不存在")
+		return
+	}
+	var req deleteVMReq
+	_ = readJSON(r, &req)
+	c, ok := s.h.Get(node.ID)
+	if !ok {
+		writeErr(w, http.StatusConflict, "节点离线，无法删除虚拟机")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 190*time.Second)
+	defer cancel()
+	frame, err := c.Call(ctx, protocol.TypeVMDelete,
+		protocol.VMDeleteReq{Name: vm.Name, RemoveDisks: req.RemoveDisks, Force: req.Force}, 180*time.Second)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "删除失败: %v", err)
+		return
+	}
+	var resp protocol.VMDeleteResp
+	if err := frame.Decode(&resp); err != nil {
+		writeErr(w, http.StatusBadGateway, "解析响应失败: %v", err)
+		return
+	}
+	level := "info"
+	if resp.ExitCode != 0 {
+		level = "warn"
+	} else {
+		_ = s.st.DeleteVMRecord(vm.ID)
+		if len(resp.Removed) > 0 {
+			level = "warn"
+		}
+	}
+	what := "删除虚拟机定义"
+	if req.RemoveDisks {
+		what = "彻底删除虚拟机（含磁盘）"
+	}
+	msg := fmt.Sprintf("%s 对 %s 执行%s (exit %d)", s.clientName(r), vm.Name, what, resp.ExitCode)
+	if len(resp.Removed) > 0 {
+		msg += "，删除磁盘: " + strings.Join(resp.Removed, ", ")
+	}
+	s.st.AddEvent(level, "vm.delete", node.ID, vm.ID, msg)
+	_ = c.Send(protocol.TypeInventoryReq, "", nil)
+	writeOK(w, resp)
+}
+
+type vmQGAReq struct {
+	Action string `json:"action"`
+	OSType string `json:"os_type"`
+	ISO    string `json:"iso"`
+	Attach bool   `json:"attach"`
+}
+
+// handleVMQGA 检查 / 安装虚拟机的 qemu-guest-agent。
+func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
+	vm, node, err := s.loadVM(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "虚拟机不存在")
+		return
+	}
+	var req vmQGAReq
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action != "install" {
+		action = "status"
+	}
+	c, ok := s.h.Get(node.ID)
+	if !ok {
+		writeErr(w, http.StatusConflict, "节点离线，无法操作虚拟机")
+		return
+	}
+	timeout := 60 * time.Second
+	if action == "install" {
+		timeout = 620 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout+10*time.Second)
+	defer cancel()
+	frame, err := c.Call(ctx, protocol.TypeVMQGA, protocol.QGAReq{
+		Action: action,
+		Name:   vm.Name,
+		OSType: req.OSType,
+		ISO:    req.ISO,
+		Attach: req.Attach,
+	}, timeout)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "操作失败: %v", err)
+		return
+	}
+	var resp protocol.QGAResp
+	if err := frame.Decode(&resp); err != nil {
+		writeErr(w, http.StatusBadGateway, "解析响应失败: %v", err)
+		return
+	}
+	if action == "install" {
+		s.st.AddEvent("info", "vm.qga", node.ID, vm.ID,
+			fmt.Sprintf("%s 为 %s 安装 qemu-guest-agent (exit %d)", s.clientName(r), vm.Name, resp.ExitCode))
+	}
+	writeOK(w, resp)
+}
+
 // protoView 描述一种远程协议的连接方式。
 type protoView struct {
 	Name        string `json:"name"`

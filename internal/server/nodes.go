@@ -114,11 +114,14 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 			filtered = append(filtered, e)
 		}
 	}
+	assets, _ := s.st.NodeAssets(node.ID)
 	writeOK(w, map[string]any{
-		"node":   node,
-		"online": s.h.Online(node.ID),
-		"vms":    vms,
-		"events": filtered,
+		"node":    node,
+		"online":  s.h.Online(node.ID),
+		"vms":     vms,
+		"events":  filtered,
+		"bridges": assets.Bridges,
+		"pools":   assets.Pools,
 	})
 }
 

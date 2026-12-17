@@ -1,0 +1,855 @@
+package agent
+
+import (
+	"context"
+	"encoding/xml"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zhbmath/vmworks/internal/protocol"
+)
+
+// 虚拟机 XML 里 qemu-guest-agent 的通道名。
+const qgaChannelName = "org.qemu.guest_agent.0"
+
+/* ---------------- virsh dumpxml 解析 ---------------- */
+
+type domDiskXML struct {
+	Type   string `xml:"type,attr"`
+	Device string `xml:"device,attr"`
+	Source struct {
+		File string `xml:"file,attr"`
+		Dev  string `xml:"dev,attr"`
+	} `xml:"source"`
+	Target struct {
+		Dev string `xml:"dev,attr"`
+		Bus string `xml:"bus,attr"`
+	} `xml:"target"`
+}
+
+type domIfaceXML struct {
+	Type string `xml:"type,attr"`
+	MAC  struct {
+		Address string `xml:"address,attr"`
+	} `xml:"mac"`
+	Source struct {
+		Bridge  string `xml:"bridge,attr"`
+		Network string `xml:"network,attr"`
+		Dev     string `xml:"dev,attr"`
+	} `xml:"source"`
+}
+
+type domChannelXML struct {
+	Target struct {
+		Type string `xml:"type,attr"`
+		Name string `xml:"name,attr"`
+	} `xml:"target"`
+}
+
+type domGraphicsXML struct {
+	Type string `xml:"type,attr"`
+	Port int    `xml:"port,attr"`
+}
+
+type domainXML struct {
+	Name   string `xml:"name"`
+	UUID   string `xml:"uuid"`
+	OSType string `xml:"os>type"`
+	Memory struct {
+		Unit  string `xml:"unit,attr"`
+		Value int64  `xml:",chardata"`
+	} `xml:"memory"`
+	VCPU struct {
+		Value int `xml:",chardata"`
+	} `xml:"vcpu"`
+	Disks    []domDiskXML     `xml:"devices>disk"`
+	Ifaces   []domIfaceXML    `xml:"devices>interface"`
+	Channels []domChannelXML  `xml:"devices>channel"`
+	Graphics []domGraphicsXML `xml:"devices>graphics"`
+}
+
+// disks 返回虚机的磁盘文件路径（跳过光驱与整块设备）。
+func (d *domainXML) disks() []string {
+	out := make([]string, 0, len(d.Disks))
+	for _, disk := range d.Disks {
+		if disk.Device != "" && disk.Device != "disk" {
+			continue
+		}
+		if disk.Type != "" && disk.Type != "file" {
+			continue
+		}
+		if p := strings.TrimSpace(disk.Source.File); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// networks 返回虚机挂载的网桥设备名或 libvirt 网络名。
+func (d *domainXML) networks() []string {
+	out := make([]string, 0, len(d.Ifaces))
+	for _, it := range d.Ifaces {
+		switch {
+		case it.Source.Bridge != "":
+			out = append(out, it.Source.Bridge)
+		case it.Source.Network != "":
+			out = append(out, it.Source.Network)
+		}
+	}
+	return out
+}
+
+// hasQGA 判断虚机是否已配置 qemu-guest-agent 通道。
+func (d *domainXML) hasQGA() bool {
+	for _, ch := range d.Channels {
+		if ch.Target.Name == qgaChannelName {
+			return true
+		}
+	}
+	return false
+}
+
+func parseDomainXML(text string) (*domainXML, error) {
+	var d domainXML
+	if err := xml.Unmarshal([]byte(text), &d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// domainXMLOf 读取虚机 XML，失败返回 nil。
+func domainXMLOf(ctx context.Context, name string) *domainXML {
+	out, err := runVirsh(ctx, "dumpxml", name)
+	if err != nil {
+		return nil
+	}
+	d, err := parseDomainXML(out)
+	if err != nil {
+		return nil
+	}
+	return d
+}
+
+/* ---------------- 网桥 ---------------- */
+
+type networkXML struct {
+	Name    string `xml:"name"`
+	Forward struct {
+		Mode string `xml:"mode,attr"`
+	} `xml:"forward"`
+	Bridge struct {
+		Name string `xml:"name,attr"`
+		STP  string `xml:"stp,attr"`
+	} `xml:"bridge"`
+	IP struct {
+		Address string `xml:"address,attr"`
+		Netmask string `xml:"netmask,attr"`
+		Prefix  int    `xml:"prefix,attr"`
+		DHCP    struct {
+			Ranges []struct {
+				Start string `xml:"start,attr"`
+				End   string `xml:"end,attr"`
+			} `xml:"range"`
+		} `xml:"dhcp"`
+	} `xml:"ip"`
+}
+
+// collectBridges 采集宿主机网桥：libvirt 网络 + 内核网桥，并标注挂在其上的虚机。
+func collectBridges(ctx context.Context, vms []protocol.VM) []protocol.Bridge {
+	out := make([]protocol.Bridge, 0, 8)
+	seen := make(map[string]bool, 8)
+
+	if names, err := runVirsh(ctx, "net-list", "--all", "--name"); err == nil {
+		for _, line := range strings.Split(names, "\n") {
+			name := strings.TrimSpace(line)
+			if name == "" {
+				continue
+			}
+			b := protocol.Bridge{Name: name, Type: "network", Device: name, Active: true}
+			if info, err := runVirsh(ctx, "net-info", name); err == nil {
+				kv := parseKV(info)
+				b.Active = strings.EqualFold(kv["Active"], "yes")
+				b.Autostart = strings.EqualFold(kv["Autostart"], "yes")
+			}
+			if x, err := runVirsh(ctx, "net-dumpxml", name); err == nil {
+				var nx networkXML
+				if xml.Unmarshal([]byte(x), &nx) == nil {
+					if nx.Bridge.Name != "" {
+						b.Device = nx.Bridge.Name
+					}
+					b.Mode = nx.Forward.Mode
+					b.STP = strings.EqualFold(nx.Bridge.STP, "yes")
+					b.Subnet = ipPrefix(nx.IP.Address, nx.IP.Netmask, nx.IP.Prefix)
+					if len(nx.IP.DHCP.Ranges) > 0 {
+						b.DHCP = nx.IP.DHCP.Ranges[0].Start + "-" + nx.IP.DHCP.Ranges[0].End
+					}
+				}
+			}
+			if b.Mode == "" {
+				b.Mode = "isolated"
+			}
+			if b.Device != "" {
+				b.Addresses = bridgeAddresses(ctx, b.Device)
+			}
+			seen[b.Name] = true
+			seen[b.Device] = true
+			out = append(out, b)
+		}
+	}
+
+	// 宿主机上手工创建的内核网桥（如 br0 / br-ex）。
+	if hasBinary("ip") {
+		octx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		out2, err := exec.CommandContext(octx, "ip", "-o", "link", "show", "type", "bridge").Output()
+		cancel()
+		if err == nil {
+			for _, line := range strings.Split(string(out2), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) < 2 {
+					continue
+				}
+				dev := strings.TrimSuffix(fields[1], ":")
+				if dev == "" || seen[dev] {
+					continue
+				}
+				seen[dev] = true
+				out = append(out, protocol.Bridge{
+					Name:      dev,
+					Device:    dev,
+					Type:      "bridge",
+					Mode:      "bridge",
+					Active:    strings.Contains(line, "UP"),
+					STP:       false,
+					Addresses: bridgeAddresses(ctx, dev),
+				})
+			}
+		}
+	}
+
+	// 标注每台虚机挂载的网桥。
+	for i := range out {
+		var attached []string
+		for _, vm := range vms {
+			for _, n := range vm.Networks {
+				if n == out[i].Name || n == out[i].Device {
+					attached = append(attached, vm.Name)
+					break
+				}
+			}
+		}
+		out[i].VMs = attached
+	}
+	return out
+}
+
+// bridgeAddresses 返回网桥设备上的 IPv4 地址。
+func bridgeAddresses(ctx context.Context, dev string) []string {
+	if dev == "" || !hasBinary("ip") {
+		return nil
+	}
+	octx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(octx, "ip", "-o", "-4", "addr", "show", "dev", dev).Output()
+	if err != nil {
+		return nil
+	}
+	var addrs []string
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		for i, f := range fields {
+			if f == "inet" && i+1 < len(fields) {
+				addrs = append(addrs, fields[i+1])
+			}
+		}
+	}
+	return addrs
+}
+
+func ipPrefix(addr, netmask string, prefix int) string {
+	if addr == "" {
+		return ""
+	}
+	if prefix > 0 {
+		return fmt.Sprintf("%s/%d", addr, prefix)
+	}
+	if netmask != "" {
+		return addr + "/" + netmask
+	}
+	return addr
+}
+
+/* ---------------- 存储 ---------------- */
+
+type poolXML struct {
+	Type   string `xml:"type,attr"`
+	Name   string `xml:"name"`
+	Target struct {
+		Path string `xml:"path"`
+	} `xml:"target"`
+	Source struct {
+		Name string `xml:"name"`
+		Host struct {
+			Name string `xml:"name,attr"`
+		} `xml:"host"`
+		Dir    string `xml:"dir"`
+		Device struct {
+			Path string `xml:"path,attr"`
+		} `xml:"device"`
+	} `xml:"source"`
+}
+
+// collectPools 采集宿主机存储：libvirt 存储池（dir / logical / netfs / fs），
+// 若没有任何存储池则回退到宿主机探测（本地目录、NFS 挂载、LVM 卷组）。
+func collectPools(ctx context.Context) []protocol.Pool {
+	out := make([]protocol.Pool, 0, 8)
+	listed := false
+	if details, err := runVirsh(ctx, "pool-list", "--all", "--details"); err == nil {
+		for _, p := range parsePoolList(details) {
+			listed = true
+			p.Managed = true
+			if x, err := runVirsh(ctx, "pool-dumpxml", p.Name); err == nil {
+				var px poolXML
+				if xml.Unmarshal([]byte(x), &px) == nil {
+					if px.Type != "" {
+						p.Type = px.Type
+					}
+					if px.Target.Path != "" {
+						p.Target = px.Target.Path
+					}
+					switch p.Type {
+					case "netfs", "fs":
+						host := px.Source.Host.Name
+						if host != "" {
+							p.Source = host + ":" + px.Source.Dir
+						} else {
+							p.Source = px.Source.Dir
+						}
+					case "logical":
+						p.Source = "/dev/" + px.Source.Name
+					case "dir":
+						if px.Source.Dir != "" {
+							p.Source = px.Source.Dir
+						}
+					}
+				}
+			}
+			p.Volumes = listVolumes(ctx, p.Name, 60)
+			out = append(out, p)
+		}
+	}
+	if listed {
+		return out
+	}
+	return probeHostStorage(ctx)
+}
+
+// parsePoolList 解析 `virsh pool-list --all --details` 的表格输出。
+func parsePoolList(text string) []protocol.Pool {
+	var out []protocol.Pool
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || strings.HasPrefix(fields[0], "-") || strings.EqualFold(fields[0], "Name") {
+			continue
+		}
+		p := protocol.Pool{Name: fields[0], State: fields[1]}
+		p.Autostart = strings.EqualFold(fields[2], "yes")
+		rest := fields[4:]
+		for i := 0; i+1 < len(rest); i += 2 {
+			gb := parseSizeToGB(rest[i] + " " + rest[i+1])
+			switch i {
+			case 0:
+				p.CapacityGB = gb
+			case 2:
+				p.AllocGB = gb
+			case 4:
+				p.AvailGB = gb
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// listVolumes 列出存储池里的卷（最多 limit 个）。
+func listVolumes(ctx context.Context, pool string, limit int) []protocol.Volume {
+	out, err := runVirsh(ctx, "vol-list", pool, "--details")
+	if err != nil {
+		return nil
+	}
+	var vols []protocol.Volume
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || strings.HasPrefix(fields[0], "-") || strings.EqualFold(fields[0], "Name") {
+			continue
+		}
+		v := protocol.Volume{Name: fields[0], Path: fields[1], Format: fields[2]}
+		for i := 3; i+1 < len(fields); i += 2 {
+			gb := parseSizeToGB(fields[i] + " " + fields[i+1])
+			if i == 3 {
+				v.CapacityGB = gb
+			} else {
+				v.AllocGB = gb
+			}
+		}
+		vols = append(vols, v)
+		if len(vols) >= limit {
+			break
+		}
+	}
+	return vols
+}
+
+// probeHostStorage 在没有任何 libvirt 存储池时，直接探测宿主机目录 / NFS / LVM。
+func probeHostStorage(ctx context.Context) []protocol.Pool {
+	out := make([]protocol.Pool, 0, 8)
+	if hasBinary("df") {
+		octx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		raw, err := exec.CommandContext(octx, "df", "-P", "-T").Output()
+		cancel()
+		if err == nil {
+			for i, line := range strings.Split(string(raw), "\n") {
+				if i == 0 {
+					continue
+				}
+				fields := strings.Fields(line)
+				if len(fields) < 7 {
+					continue
+				}
+				fstype := fields[1]
+				target := fields[6]
+				if !strings.HasPrefix(target, "/") ||
+					strings.HasPrefix(target, "/boot") || strings.HasPrefix(target, "/snap") ||
+					strings.HasPrefix(target, "/sys") || strings.HasPrefix(target, "/proc") ||
+					strings.HasPrefix(target, "/dev") || strings.HasPrefix(target, "/run") {
+					continue
+				}
+				kind := "dir"
+				if strings.HasPrefix(fstype, "nfs") {
+					kind = "netfs"
+				} else if fstype != "ext4" && fstype != "xfs" && fstype != "btrfs" && fstype != "zfs" {
+					continue
+				}
+				p := protocol.Pool{
+					Name:       target,
+					Type:       kind,
+					Target:     target,
+					Source:     fields[0],
+					State:      "running",
+					CapacityGB: parseSizeToGB(fields[2] + "K"),
+					AvailGB:    parseSizeToGB(fields[4] + "K"),
+					Managed:    false,
+				}
+				p.AllocGB = p.CapacityGB - p.AvailGB
+				if p.AllocGB < 0 {
+					p.AllocGB = 0
+				}
+				out = append(out, p)
+			}
+		}
+	}
+	// LVM 卷组
+	if hasBinary("vgs") {
+		octx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		raw, err := exec.CommandContext(octx, "vgs", "--noheadings", "--units", "g",
+			"-o", "vg_name,vg_size,vg_free").Output()
+		cancel()
+		if err == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) < 3 {
+					continue
+				}
+				out = append(out, protocol.Pool{
+					Name:       "lvm:" + fields[0],
+					Type:       "logical",
+					Target:     "/dev/" + fields[0],
+					Source:     "/dev/" + fields[0],
+					State:      "running",
+					CapacityGB: parseSizeToGB(strings.TrimSuffix(fields[1], "g") + " GiB"),
+					AvailGB:    parseSizeToGB(strings.TrimSuffix(fields[2], "g") + " GiB"),
+					Managed:    false,
+				})
+			}
+		}
+	}
+	return out
+}
+
+// parseSizeToGB 把 "48.83 GiB" / "1024 MiB" / "10G" 之类的容量换算成 GB。
+func parseSizeToGB(s string) int64 {
+	fields := strings.Fields(strings.TrimSpace(s))
+	if len(fields) == 0 {
+		return 0
+	}
+	raw := fields[0]
+	num := 0.0
+	unit := ""
+	for i, r := range raw {
+		if (r >= '0' && r <= '9') || r == '.' || r == '-' {
+			continue
+		}
+		num, _ = strconv.ParseFloat(raw[:i], 64)
+		unit = strings.ToUpper(raw[i:])
+		break
+	}
+	if unit == "" {
+		num, _ = strconv.ParseFloat(raw, 64)
+		if len(fields) > 1 {
+			unit = strings.ToUpper(fields[1])
+		}
+	}
+	// GiB / MiB / TB 之类统一成首字母
+	unit = strings.TrimSuffix(strings.TrimSuffix(unit, "B"), "I")
+	switch unit {
+	case "K":
+		return int64(num / (1024 * 1024))
+	case "M":
+		return int64(num / 1024)
+	case "T":
+		return int64(num * 1024)
+	case "P":
+		return int64(num * 1024 * 1024)
+	default:
+		return int64(num)
+	}
+}
+
+/* ---------------- 虚拟机生命周期 ---------------- */
+
+var vmNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
+
+// createVM 通过 virt-install 创建一台虚拟机。
+func createVM(parent context.Context, req protocol.VMCreateReq) protocol.VMCreateResp {
+	resp := protocol.VMCreateResp{Name: req.Name}
+	name := strings.TrimSpace(req.Name)
+	if !vmNameRe.MatchString(name) {
+		resp.ExitCode = -1
+		resp.Output = "虚机名只能包含字母、数字、点、下划线和短横线，且以字母或数字开头"
+		return resp
+	}
+	if !hasBinary("virt-install") {
+		resp.ExitCode = -1
+		resp.Output = "节点上没有 virt-install，请先安装 virtinst（apt install virtinst / yum install virt-install）"
+		return resp
+	}
+	if req.VCPUs <= 0 {
+		req.VCPUs = 2
+	}
+	if req.MemoryMB <= 0 {
+		req.MemoryMB = 2048
+	}
+	if req.DiskSizeGB <= 0 {
+		req.DiskSizeGB = 20
+	}
+
+	ctx, cancel := context.WithTimeout(parent, 300*time.Second)
+	defer cancel()
+
+	diskPath := strings.TrimSpace(req.DiskPath)
+	if diskPath == "" {
+		dir := poolTarget(ctx, req.Pool)
+		if dir == "" {
+			dir = "/var/lib/libvirt/images"
+		}
+		diskPath = filepath.Join(dir, name+".qcow2")
+	}
+	resp.DiskPath = diskPath
+	if _, err := os.Stat(diskPath); os.IsNotExist(err) {
+		out, cerr := runCmd(ctx, 120*time.Second, "qemu-img", "create", "-f", "qcow2", diskPath,
+			fmt.Sprintf("%dG", req.DiskSizeGB))
+		if cerr != nil {
+			resp.ExitCode = -1
+			resp.Output = "创建磁盘失败: " + cerr.Error() + "\n" + out
+			return resp
+		}
+	}
+
+	args := []string{"--connect", "qemu:///system",
+		"--name", name,
+		"--memory", strconv.FormatInt(req.MemoryMB, 10),
+		"--vcpus", strconv.Itoa(req.VCPUs),
+		"--disk", "path=" + diskPath + ",format=qcow2,bus=virtio,cache=none",
+		"--graphics", "vnc,listen=127.0.0.1",
+		"--noautoconsole",
+	}
+	if net := networkArg(ctx, req.Network); net != "" {
+		args = append(args, "--network", net)
+	}
+	if req.MAC != "" {
+		args = append(args, "--mac", req.MAC)
+	}
+	if req.OSVariant != "" {
+		args = append(args, "--os-variant", req.OSVariant)
+	}
+	if iso := strings.TrimSpace(req.ISO); iso != "" {
+		args = append(args, "--cdrom", iso, "--boot", "cdrom,hd")
+	} else {
+		args = append(args, "--import", "--boot", "hd")
+	}
+	if req.Autostart {
+		args = append(args, "--autostart")
+	}
+
+	out, err := runCmd(ctx, 280*time.Second, "virt-install", args...)
+	resp.Output = out
+	if err != nil {
+		resp.ExitCode = -1
+		var ee *exec.ExitError
+		if asExitError(err, &ee) {
+			resp.ExitCode = ee.ExitCode()
+		}
+		return resp
+	}
+	if !req.Start {
+		_, _ = runVirsh(ctx, "destroy", name)
+	}
+	resp.State = vmState(ctx, name)
+	return resp
+}
+
+// networkArg 把网桥 / 网络名转换成 virt-install 的 --network 参数。
+func networkArg(ctx context.Context, net string) string {
+	net = strings.TrimSpace(net)
+	if net == "" {
+		return "network=default,model=virtio"
+	}
+	if strings.HasPrefix(net, "bridge:") {
+		return "bridge=" + strings.TrimPrefix(net, "bridge:") + ",model=virtio"
+	}
+	if _, err := runVirsh(ctx, "net-info", net); err == nil {
+		return "network=" + net + ",model=virtio"
+	}
+	return "bridge=" + net + ",model=virtio"
+}
+
+// poolTarget 返回存储池的目录路径。
+func poolTarget(ctx context.Context, pool string) string {
+	pool = strings.TrimSpace(pool)
+	if pool == "" {
+		return ""
+	}
+	if x, err := runVirsh(ctx, "pool-dumpxml", pool); err == nil {
+		var px poolXML
+		if xml.Unmarshal([]byte(x), &px) == nil && px.Target.Path != "" {
+			return px.Target.Path
+		}
+	}
+	if strings.HasPrefix(pool, "/") {
+		return pool
+	}
+	return ""
+}
+
+// deleteVM 删除虚拟机：undefine（可选连同磁盘文件一起删除）。
+func deleteVM(parent context.Context, req protocol.VMDeleteReq) protocol.VMDeleteResp {
+	resp := protocol.VMDeleteResp{}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		resp.ExitCode = -1
+		resp.Output = "虚机名不能为空"
+		return resp
+	}
+	ctx, cancel := context.WithTimeout(parent, 180*time.Second)
+	defer cancel()
+
+	state := strings.ToLower(vmState(ctx, name))
+	if strings.HasPrefix(state, "running") || strings.HasPrefix(state, "paused") || strings.HasPrefix(state, "paus") {
+		if !req.Force {
+			resp.ExitCode = -1
+			resp.Output = "虚机正在运行，请先关机或勾选强制销毁"
+			return resp
+		}
+		if out, err := runVirsh(ctx, "destroy", name); err != nil {
+			resp.ExitCode = -1
+			resp.Output = "销毁失败: " + out
+			return resp
+		}
+	}
+
+	var disks []string
+	if req.RemoveDisks {
+		disks = vmDisks(ctx, name)
+	}
+
+	out, err := runVirsh(ctx, "undefine", name, "--nvram", "--managed-save")
+	if err != nil {
+		out2, err2 := runVirsh(ctx, "undefine", name)
+		if err2 != nil {
+			resp.ExitCode = -1
+			resp.Output = "删除虚机定义失败: " + out + out2
+			return resp
+		}
+	}
+	resp.Output = out
+
+	if req.RemoveDisks {
+		var msgs []string
+		for _, p := range disks {
+			if !filepath.IsAbs(p) {
+				continue
+			}
+			if rerr := os.Remove(p); rerr != nil {
+				msgs = append(msgs, fmt.Sprintf("删除 %s 失败: %v", p, rerr))
+				continue
+			}
+			resp.Removed = append(resp.Removed, p)
+		}
+		if len(msgs) > 0 {
+			resp.Output += "\n" + strings.Join(msgs, "\n")
+		}
+	}
+	return resp
+}
+
+// vmDisks 返回虚机的磁盘文件路径。
+func vmDisks(ctx context.Context, name string) []string {
+	if d := domainXMLOf(ctx, name); d != nil {
+		return d.disks()
+	}
+	return nil
+}
+
+/* ---------------- qemu-guest-agent ---------------- */
+
+// qgaStatus 检查虚机是否已配置 / 已运行 qemu-guest-agent。
+func qgaStatus(ctx context.Context, name string) protocol.QGAResp {
+	resp := protocol.QGAResp{}
+	d := domainXMLOf(ctx, name)
+	if d == nil {
+		resp.ExitCode = -1
+		resp.Output = "读取虚机 XML 失败"
+		return resp
+	}
+	resp.Configured = d.hasQGA()
+	if !resp.Configured {
+		resp.Hint = "虚机还没有 qemu-guest-agent 通道，可点击「安装 / 配置」自动添加"
+		return resp
+	}
+	state := strings.ToLower(vmState(ctx, name))
+	if !strings.HasPrefix(state, "running") {
+		resp.Hint = "虚机未运行，启动后可再次检测 guest 内是否已安装 qemu-guest-agent"
+		return resp
+	}
+	out, err := runVirsh(ctx, "qemu-agent-command", name, "--timeout", "4", `{"execute":"guest-ping"}`)
+	if err != nil {
+		resp.Hint = "通道已配置，但 guest 内未运行 qemu-guest-agent（可点击「安装」）"
+		resp.Output = strings.TrimSpace(out)
+		return resp
+	}
+	resp.Running = true
+	resp.Output = strings.TrimSpace(out)
+	return resp
+}
+
+// 常见的 virtio-win ISO 位置。
+var virtioWinPaths = []string{
+	"/usr/share/virtio-win/virtio-win.iso",
+	"/var/lib/libvirt/images/virtio-win.iso",
+	"/usr/share/virtio-win.iso",
+}
+
+// qgaInstall 为虚机安装 / 配置 qemu-guest-agent。
+func qgaInstall(parent context.Context, req protocol.QGAReq) protocol.QGAResp {
+	ctx, cancel := context.WithTimeout(parent, 600*time.Second)
+	defer cancel()
+
+	name := strings.TrimSpace(req.Name)
+	resp := qgaStatus(ctx, name)
+	running := strings.HasPrefix(strings.ToLower(vmState(ctx, name)), "running")
+
+	// 1. 宿主机侧：补上 qga 通道设备。
+	if !resp.Configured {
+		if !hasBinary("virt-xml") {
+			resp.ExitCode = -1
+			resp.Hint = "需要节点安装 virt-xml（libvirt-client / virtinst 包），或手工在 virt-manager 里添加 channel: unix, org.qemu.guest_agent.0"
+			return resp
+		}
+		out, err := runCmd(ctx, 60*time.Second, "virt-xml", name, "--connect", "qemu:///system",
+			"--add-device", "--channel", "unix,target.type=virtio,target.name="+qgaChannelName)
+		resp.Output = out
+		if err != nil {
+			resp.ExitCode = -1
+			resp.Hint = "添加 qemu-guest-agent 通道失败"
+			return resp
+		}
+		resp.Configured = true
+	}
+
+	osType := strings.ToLower(strings.TrimSpace(req.OSType))
+	switch osType {
+	case "windows":
+		iso := strings.TrimSpace(req.ISO)
+		if iso == "" {
+			for _, p := range virtioWinPaths {
+				if _, err := os.Stat(p); err == nil {
+					iso = p
+					break
+				}
+			}
+		}
+		if iso == "" {
+			resp.ExitCode = -1
+			resp.Hint = "在节点上未找到 virtio-win.iso，请先下载到 /usr/share/virtio-win/virtio-win.iso，再在虚机内运行 virtio-win-guest-tools.exe /S"
+			return resp
+		}
+		out, err := runVirsh(ctx, "attach-disk", name, iso, "hdc", "--type", "cdrom", "--mode", "readonly", "--config")
+		resp.Output = strings.TrimSpace(out)
+		if err != nil {
+			resp.ExitCode = -1
+			resp.Hint = "挂载 virtio-win ISO 失败"
+			return resp
+		}
+		if running {
+			resp.Hint = "已将 virtio-win ISO 挂载为光驱；在虚机内运行 D:\\virtio-win-guest-tools.exe /S，或手动安装 qemu-guest-agent，重启后即可检测到"
+		} else {
+			resp.Hint = "已配置 qga 通道并挂载 virtio-win ISO；启动虚机后在系统内运行 virtio-win-guest-tools.exe /S，重启后即可检测到"
+		}
+		return resp
+
+	default: // linux
+		if running {
+			resp.ExitCode = -1
+			resp.Hint = "Linux 虚机在线时无法离线安装，请先关机后再执行（或直接在虚机内 apt install qemu-guest-agent）"
+			return resp
+		}
+		if !hasBinary("virt-customize") {
+			resp.ExitCode = -1
+			resp.Hint = "节点缺少 virt-customize（apt install libguestfs-tools），也可在虚机内执行 apt install qemu-guest-agent 并 systemctl enable --now qemu-guest-agent"
+			return resp
+		}
+		disks := vmDisks(ctx, name)
+		if len(disks) == 0 {
+			resp.ExitCode = -1
+			resp.Hint = "未找到虚机磁盘文件，无法离线安装"
+			return resp
+		}
+		args := []string{"-a", disks[0], "--install", "qemu-guest-agent",
+			"--run-command", "systemctl enable qemu-guest-agent || true"}
+		out, err := runCmd(ctx, 540*time.Second, "virt-customize", args...)
+		resp.Output = out
+		if err != nil {
+			resp.ExitCode = -1
+			resp.Hint = "离线安装失败，可启动虚机后在系统内手工安装 qemu-guest-agent"
+			return resp
+		}
+		resp.Hint = "已在虚机磁盘中安装 qemu-guest-agent，启动虚机后即可检测到"
+		return resp
+	}
+}
+
+/* ---------------- 通用命令执行 ---------------- */
+
+// runCmd 执行一条命令并返回合并输出。
+func runCmd(ctx context.Context, timeout time.Duration, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	out, err := cmd.CombinedOutput()
+	return truncate(string(out), maxOutputBytes), err
+}

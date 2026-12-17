@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -94,9 +95,18 @@ CREATE TABLE IF NOT EXISTS vms (
 	rustdesk_port INTEGER NOT NULL DEFAULT 0,
 	rustdesk_password TEXT NOT NULL DEFAULT '',
 	notes        TEXT NOT NULL DEFAULT '',
+	qga          INTEGER NOT NULL DEFAULT 0,
+	disks        TEXT NOT NULL DEFAULT '',
 	updated_at   INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vms_node_name ON vms(node_id, name);
+
+CREATE TABLE IF NOT EXISTS node_assets (
+	node_id  TEXT PRIMARY KEY,
+	ts       INTEGER NOT NULL,
+	bridges  TEXT NOT NULL DEFAULT '[]',
+	pools    TEXT NOT NULL DEFAULT '[]'
+);
 
 CREATE TABLE IF NOT EXISTS events (
 	id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -171,19 +181,21 @@ type VM struct {
 	SpicePort  int    `json:"spice_port"`
 	RustdeskID string `json:"rustdesk_id"`
 	// 以下为手工连接参数，agent 上报不会覆盖
-	SSHHost      string `json:"ssh_host"`
-	VNCHost      string `json:"vnc_host"`
-	VNCPass      string `json:"vnc_password"`
-	SpiceHost    string `json:"spice_host"`
-	SpicePass    string `json:"spice_password"`
-	RDPHost      string `json:"rdp_host"`
-	RDPUser      string `json:"rdp_user"`
-	RDPPass      string `json:"rdp_password"`
-	RustdeskHost string `json:"rustdesk_host"`
-	RustdeskPort int    `json:"rustdesk_port"`
-	RustdeskPass string `json:"rustdesk_password"`
-	Notes        string `json:"notes"`
-	UpdatedAt    int64  `json:"updated_at"`
+	SSHHost      string   `json:"ssh_host"`
+	VNCHost      string   `json:"vnc_host"`
+	VNCPass      string   `json:"vnc_password"`
+	SpiceHost    string   `json:"spice_host"`
+	SpicePass    string   `json:"spice_password"`
+	RDPHost      string   `json:"rdp_host"`
+	RDPUser      string   `json:"rdp_user"`
+	RDPPass      string   `json:"rdp_password"`
+	RustdeskHost string   `json:"rustdesk_host"`
+	RustdeskPort int      `json:"rustdesk_port"`
+	RustdeskPass string   `json:"rustdesk_password"`
+	QGA          bool     `json:"qga"`
+	Disks        []string `json:"disks"`
+	Notes        string   `json:"notes"`
+	UpdatedAt    int64    `json:"updated_at"`
 }
 
 // Event 是操作与状态事件。
@@ -249,6 +261,8 @@ func migrate(db *sql.DB) error {
 		{"rustdesk_host", "TEXT NOT NULL DEFAULT ''"},
 		{"rustdesk_port", "INTEGER NOT NULL DEFAULT 0"},
 		{"rustdesk_password", "TEXT NOT NULL DEFAULT ''"},
+		{"qga", "INTEGER NOT NULL DEFAULT 0"},
+		{"disks", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range cols {
 		if _, err := db.Exec(`ALTER TABLE vms ADD COLUMN ` + c.name + ` ` + c.typ); err != nil &&
@@ -491,6 +505,9 @@ func (s *Store) DeleteNode(id string) error {
 	if _, err := s.db.Exec(`DELETE FROM vms WHERE node_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM node_assets WHERE node_id=?`, id); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`DELETE FROM nodes WHERE id=?`, id)
 	return err
 }
@@ -510,20 +527,23 @@ const vmColumns = `id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,aut
 	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,
 	ssh_host,vnc_host,vnc_password,spice_host,spice_password,
 	rdp_host,rdp_user,rdp_password,rustdesk_host,rustdesk_port,rustdesk_password,
-	notes,updated_at`
+	qga,disks,notes,updated_at`
 
 func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	v := &VM{}
-	var autostart int
+	var autostart, qga int
+	var disks string
 	err := sc.Scan(&v.ID, &v.NodeID, &v.Name, &v.UUID, &v.State, &v.VCPUs, &v.MemoryMB, &v.IP,
 		&v.VNCPort, &v.OS, &autostart, &v.SSHUser, &v.SSHPort, &v.RDPPort, &v.SpicePort,
 		&v.RustdeskID, &v.SSHHost, &v.VNCHost, &v.VNCPass, &v.SpiceHost, &v.SpicePass,
 		&v.RDPHost, &v.RDPUser, &v.RDPPass, &v.RustdeskHost, &v.RustdeskPort, &v.RustdeskPass,
-		&v.Notes, &v.UpdatedAt)
+		&qga, &disks, &v.Notes, &v.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 	v.Autostart = autostart != 0
+	v.QGA = qga != 0
+	v.Disks = decodeStrings(disks)
 	return v, nil
 }
 
@@ -540,8 +560,8 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 	for _, v := range vms {
 		id := VMID(nodeID, v.Name)
 		keep[id] = true
-		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,qga,disks,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET
 				uuid=excluded.uuid, state=excluded.state, vcpus=excluded.vcpus,
 				memory_mb=excluded.memory_mb,
@@ -549,8 +569,10 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 				-- VNC 端口：agent 只在用户未手工指定时填充
 				vnc_port=CASE WHEN vms.vnc_port=0 THEN excluded.vnc_port ELSE vms.vnc_port END,
 				os=CASE WHEN excluded.os<>'' THEN excluded.os ELSE vms.os END,
-				autostart=excluded.autostart, updated_at=excluded.updated_at`,
-			id, nodeID, v.Name, v.UUID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS, boolInt(v.Autostart), ts)
+				autostart=excluded.autostart, qga=excluded.qga, disks=excluded.disks,
+				updated_at=excluded.updated_at`,
+			id, nodeID, v.Name, v.UUID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS,
+			boolInt(v.Autostart), boolInt(v.QGA), encodeStrings(v.Disks), ts)
 		if err != nil {
 			return err
 		}
@@ -721,6 +743,67 @@ func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
 	return s.GetVM(id)
 }
 
+/* ---------------- 节点资产（网桥 / 存储） ---------------- */
+
+// NodeAssets 是节点上报的网桥与存储清单。
+type NodeAssets struct {
+	NodeID  string            `json:"node_id"`
+	TS      int64             `json:"ts"`
+	Bridges []protocol.Bridge `json:"bridges"`
+	Pools   []protocol.Pool   `json:"pools"`
+}
+
+// SetNodeAssets 保存节点上报的网桥与存储清单。
+func (s *Store) SetNodeAssets(nodeID string, bridges []protocol.Bridge, pools []protocol.Pool) error {
+	if bridges == nil {
+		bridges = []protocol.Bridge{}
+	}
+	if pools == nil {
+		pools = []protocol.Pool{}
+	}
+	bj, err := json.Marshal(bridges)
+	if err != nil {
+		return err
+	}
+	pj, err := json.Marshal(pools)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO node_assets(node_id,ts,bridges,pools) VALUES(?,?,?,?)
+		ON CONFLICT(node_id) DO UPDATE SET ts=excluded.ts,bridges=excluded.bridges,pools=excluded.pools`,
+		nodeID, now(), string(bj), string(pj))
+	return err
+}
+
+// NodeAssets 返回节点最近上报的网桥与存储清单。
+func (s *Store) NodeAssets(nodeID string) (*NodeAssets, error) {
+	a := &NodeAssets{NodeID: nodeID, Bridges: []protocol.Bridge{}, Pools: []protocol.Pool{}}
+	var bridges, pools string
+	err := s.db.QueryRow(`SELECT ts,bridges,pools FROM node_assets WHERE node_id=?`, nodeID).
+		Scan(&a.TS, &bridges, &pools)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(bridges), &a.Bridges)
+	_ = json.Unmarshal([]byte(pools), &a.Pools)
+	if a.Bridges == nil {
+		a.Bridges = []protocol.Bridge{}
+	}
+	if a.Pools == nil {
+		a.Pools = []protocol.Pool{}
+	}
+	return a, nil
+}
+
+// DeleteVMRecord 删除虚拟机记录。
+func (s *Store) DeleteVMRecord(id string) error {
+	_, err := s.db.Exec(`DELETE FROM vms WHERE id=?`, id)
+	return err
+}
+
 /* ---------------- 事件与统计 ---------------- */
 
 // AddEvent 记录一条事件。
@@ -773,4 +856,31 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// encodeStrings 把字符串切片编码成 JSON 文本存库。
+func encodeStrings(v []string) string {
+	if len(v) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// decodeStrings 解析库里存的 JSON 字符串数组。
+func decodeStrings(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return []string{}
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(s), &out); err != nil {
+		return []string{}
+	}
+	if out == nil {
+		return []string{}
+	}
+	return out
 }

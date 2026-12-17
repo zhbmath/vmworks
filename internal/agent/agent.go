@@ -369,6 +369,27 @@ func (s *session) handle(ctx context.Context, m protocol.Message) {
 			return
 		}
 		go s.runVMAction(ctx, m.ID, req)
+	case protocol.TypeVMCreate:
+		var req protocol.VMCreateReq
+		if err := m.Decode(&req); err != nil {
+			s.sendErr(m.ID, "参数错误: %v", err)
+			return
+		}
+		go s.runVMCreate(ctx, m.ID, req)
+	case protocol.TypeVMDelete:
+		var req protocol.VMDeleteReq
+		if err := m.Decode(&req); err != nil {
+			s.sendErr(m.ID, "参数错误: %v", err)
+			return
+		}
+		go s.runVMDelete(ctx, m.ID, req)
+	case protocol.TypeVMQGA:
+		var req protocol.QGAReq
+		if err := m.Decode(&req); err != nil {
+			s.sendErr(m.ID, "参数错误: %v", err)
+			return
+		}
+		go s.runVMQGA(ctx, m.ID, req)
 	case protocol.TypeHostPrepare:
 		var req protocol.HostPrepareReq
 		if err := m.Decode(&req); err != nil {
@@ -475,6 +496,33 @@ func (s *session) runVMAction(ctx context.Context, id string, req protocol.VMAct
 		State:    vmState(ctx, req.Name),
 	})
 	// 状态变化后立即刷新清单。
+	s.sendInventory(ctx, "")
+}
+
+// runVMCreate 在节点上创建一台虚拟机。
+func (s *session) runVMCreate(ctx context.Context, id string, req protocol.VMCreateReq) {
+	resp := createVM(ctx, req)
+	s.send(protocol.TypeVMCreateResp, id, resp)
+	s.sendInventory(ctx, "")
+}
+
+// runVMDelete 删除虚拟机（可选连同磁盘一起删除）。
+func (s *session) runVMDelete(ctx context.Context, id string, req protocol.VMDeleteReq) {
+	resp := deleteVM(ctx, req)
+	s.send(protocol.TypeVMDeleteResp, id, resp)
+	s.sendInventory(ctx, "")
+}
+
+// runVMQGA 检查 / 安装 qemu-guest-agent。
+func (s *session) runVMQGA(ctx context.Context, id string, req protocol.QGAReq) {
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	var resp protocol.QGAResp
+	if action == "install" {
+		resp = qgaInstall(ctx, req)
+	} else {
+		resp = qgaStatus(ctx, strings.TrimSpace(req.Name))
+	}
+	s.send(protocol.TypeVMQGAResp, id, resp)
 	s.sendInventory(ctx, "")
 }
 

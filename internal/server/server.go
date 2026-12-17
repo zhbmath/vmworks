@@ -118,12 +118,19 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/nodes/{id}/inventory", s.requireAuth(s.handleNodeInventory))
 	s.mux.HandleFunc("POST /api/nodes/{id}/prepare", s.requireAuth(s.handleNodePrepare))
 	s.mux.HandleFunc("GET /api/nodes/{id}/terminal", s.requireAuth(s.handleNodeTerminal))
+	s.mux.HandleFunc("POST /api/nodes/{id}/vms", s.requireAuth(s.handleCreateVM))
+
+	// 数据中心 · 网络与存储
+	s.mux.HandleFunc("GET /api/networks", s.requireAuth(s.handleNetworks))
+	s.mux.HandleFunc("GET /api/storage", s.requireAuth(s.handleStorage))
 
 	// 虚拟机
 	s.mux.HandleFunc("GET /api/vms", s.requireAuth(s.handleListVM))
 	s.mux.HandleFunc("GET /api/vms/{id}", s.requireAuth(s.handleGetVM))
 	s.mux.HandleFunc("PATCH /api/vms/{id}", s.requireAuth(s.handleUpdateVM))
+	s.mux.HandleFunc("DELETE /api/vms/{id}", s.requireAuth(s.handleDeleteVM))
 	s.mux.HandleFunc("POST /api/vms/{id}/action", s.requireAuth(s.handleVMAction))
+	s.mux.HandleFunc("POST /api/vms/{id}/qga", s.requireAuth(s.handleVMQGA))
 	s.mux.HandleFunc("GET /api/vms/{id}/connection", s.requireAuth(s.handleVMConnection))
 	s.mux.HandleFunc("GET /api/vms/{id}/remote.rdp", s.requireAuth(s.handleVMRDPFile))
 	s.mux.HandleFunc("GET /api/vms/{id}/terminal", s.requireAuth(s.handleVMTerminal))
@@ -423,6 +430,9 @@ func (s *Server) agentControl(c *hub.Conn, f hub.Frame) {
 		_ = s.st.UpdateNodeHost(c.NodeID, inv.Host, inv.Hypervisor)
 		if err := s.st.UpsertVMs(c.NodeID, inv.VMs); err != nil {
 			s.log.Printf("保存节点 %s 的虚机清单失败: %v", c.NodeID, err)
+		}
+		if err := s.st.SetNodeAssets(c.NodeID, inv.Bridges, inv.Pools); err != nil {
+			s.log.Printf("保存节点 %s 的网络 / 存储清单失败: %v", c.NodeID, err)
 		}
 		if inv.Error != "" {
 			s.st.AddEvent("warn", "inventory", c.NodeID, "", "清单采集异常: "+inv.Error)

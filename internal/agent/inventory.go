@@ -79,6 +79,8 @@ func collectInventory(ctx context.Context, version string) protocol.Inventory {
 	}
 	inv.Hypervisor = "libvirt"
 	inv.VMs = vms
+	inv.Bridges = collectBridges(ctx, vms)
+	inv.Pools = collectPools(ctx)
 	return inv
 }
 
@@ -147,9 +149,33 @@ func vmDetail(ctx context.Context, name string) protocol.VM {
 		v.MemoryMB = mb
 	}
 	v.Autostart = strings.EqualFold(kv["Autostart"], "enable")
+	if d := domainXMLOf(ctx, name); d != nil {
+		v.Disks = d.disks()
+		if len(v.Disks) > 32 {
+			v.Disks = v.Disks[:32]
+		}
+		v.Networks = d.networks()
+		v.QGA = d.hasQGA()
+		v.VNCPort = vncPortFromXML(d)
+	}
+	if v.VNCPort <= 0 {
+		v.VNCPort = vmVNCPort(ctx, name)
+	}
 	v.IP = vmIP(ctx, name)
-	v.VNCPort = vmVNCPort(ctx, name)
 	return v
+}
+
+// vncPortFromXML 从 dumpxml 的 graphics 里取 VNC 端口（autoport 时为 -1）。
+func vncPortFromXML(d *domainXML) int {
+	for _, g := range d.Graphics {
+		if strings.EqualFold(g.Type, "vnc") && g.Port > 0 {
+			if g.Port < 5900 {
+				return g.Port + 5900
+			}
+			return g.Port
+		}
+	}
+	return 0
 }
 
 func vmIP(ctx context.Context, name string) string {

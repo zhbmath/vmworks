@@ -131,8 +131,9 @@ func usage() {
 	fmt.Fprintf(out, `vmworks %s - 简单实用的虚拟机管理平台
 
 用法:
-  vmworks --install --addr 192.168.0.1:8008   初始化本地安装并启动服务
-  vmworks serve [--addr host:port] [--data-dir DIR]
+  vmworks --addr 192.168.0.1:8008                 简易测试：前台直接运行（Ctrl-C 退出）
+  vmworks --install --addr 192.168.0.1:8008       正式安装：注册系统服务并设为开机自启
+  vmworks serve [--addr host:port] [--data-dir DIR]  以服务方式前台运行
   vmworks init [--addr host:port]             仅初始化并打印登录信息
   vmworks host-check                          检查本机虚拟化 / GPU 直通环境
   vmworks host-prepare [--reboot --host-user U]  一键配置上述环境
@@ -141,8 +142,11 @@ func usage() {
   vmworks --mcp                              启用只读 MCP 端点 /mcp
 
 说明:
-  服务端把 Web 控制台、节点代理程序和集群状态（单个 SQLite 文件）打包在一起，
-  安装完成后会在终端直接打印登录地址与管理员密码。
+  服务端把 Web 控制台、节点代理程序和集群状态（单个 SQLite 文件）打包在一起。
+  - 只带 --addr 时在前台运行，适合临时测试；
+  - 带 --install 时会创建管理员账号、把程序注册为系统服务（Windows 用服务管理器，
+    Linux 用 systemd unit 并 systemctl enable --now），随后立即返回，可通过
+    sc start/stop 或 systemctl status/restart vmworks 管理。
   host-check / host-prepare 覆盖: CPU 虚拟化、IOMMU、Re-Size BAR / ACS / AER（BIOS 项检查）、
   内核参数（amd_iommu / intel_iommu、iommu=pt、vfio-pci.ids）、vfio 模块、nouveau 黑名单、
   qemu/libvirt 软件包、libvirtd 服务、libvirt/kvm 用户组与 /dev/kvm。
@@ -276,11 +280,33 @@ func run(opts options) error {
 		Debug:      opts.debug,
 	}, st, lg)
 
+	// --install：注册为系统服务并开机自启，然后退出（服务在后台常驻）。
+	if opts.install {
+		exe, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("获取可执行文件路径失败: %w", err)
+		}
+		if err := installService(exe, cfg.Addr, dir); err != nil {
+			return err
+		}
+		printInstallBanner(cfg, dir, password)
+		fmt.Printf(" 系统服务        : 已注册为 %s 并设为开机自启（%s）\n", serviceName, runtime.GOOS)
+		if hint := serviceHint(); hint != "" {
+			fmt.Printf(" 服务管理        : %s\n", hint)
+		}
+		fmt.Println("============================================================")
+		fmt.Println()
+		if runtime.GOOS == "linux" {
+			printHostSummary()
+		}
+		return nil
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.StartMaintenance(ctx)
 
-	if opts.install || password != "" {
+	if password != "" || opts.initOnly {
 		printInstallBanner(cfg, dir, password)
 		if runtime.GOOS == "linux" {
 			printHostSummary()

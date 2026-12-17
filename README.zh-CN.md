@@ -15,11 +15,16 @@
 | 能力 | 说明 |
 | --- | --- |
 | 单文件部署 | `CGO_ENABLED=0` 静态编译，服务端 / 代理各一个二进制 |
-| 本地安装 | `./vmworks --install --addr 192.168.0.1:8008`，8008 端口起服务并把登录地址、管理员密码直接打印在终端 |
+| 简写启动 | `./vmworks --addr 192.168.0.1:8008` 前台直接跑，适合临时测试（Ctrl-C 退出） |
+| 本地安装 | `./vmworks --install --addr 192.168.0.1:8008` 创建管理员账号，并把程序注册为系统服务（Windows 服务 / Linux systemd unit）且设为开机自启 |
 | 一键部署 | `bash <(curl -fsSL https://dl.vmworks.ai/install.sh)`（脚本见 `scripts/install.sh`） |
 | 节点纳管 | 控制台「添加节点」生成接入令牌 → 节点上执行一条安装命令 → agent 主动连回，无需开端口 |
-| 虚拟机清单 | 自动采集 libvirt / KVM 虚拟机（名称、状态、vCPU、内存、IP、VNC 端口） |
+| 虚拟机清单 | 自动采集 libvirt / KVM 虚拟机（名称、状态、vCPU、内存、IP、VNC 端口、磁盘路径） |
 | 开关机 | 开机 / 关机 / 重启 / 强制停止 / 暂停 / 恢复，均通过 agent 在宿主机执行 |
+| 虚机生命周期 | 创建虚拟机（virt-install，qcow2 + virtio + 指定网桥/ISO）、删除定义、销毁、彻底删除（连同 qcow2 磁盘文件） |
+| 存储模块 | 数据中心「存储」：libvirt 存储池（dir / logical / netfs / fs）+ 宿主机本地目录、LVM 卷组、NFS 挂载探测 |
+| 网络模块 | 数据中心「网络」：libvirt 网络（virbr0 / NAT）与内核网桥（br0 等）探测，并列出挂在每个网桥上的虚拟机 |
+| Guest Agent | 探测虚机是否已配置 qemu-guest-agent 通道、guest 内是否在运行，并按 Linux / Windows 给出安装与配置流程 |
 | 远程终端 | 宿主机 Shell 与虚拟机 SSH 终端，都在浏览器内直接打开，流量经 agent 隧道穿透 |
 | 多协议连接 | 为每台虚机生成 **SSH / RDP / VNC / SPICE / RustDesk** 的连接地址与客户端命令，可下载 `.rdp` 文件 |
 | 中英文界面 | 控制台一键切换中文 / English |
@@ -68,12 +73,18 @@ flowchart LR
 
 ## 快速开始
 
-### 1. 本地安装（推荐先这样试）
+### 1. 两种启动方式
 
 ```bash
-# 打印登录地址与管理员密码，然后在前台启动服务
+# 临时测试：前台直接运行，Ctrl-C 退出
+./vmworks --addr 192.168.0.1:8008
+
+# 正式安装：创建管理员账号 + 注册系统服务 + 开机自启，随后立即返回
 ./vmworks --install --addr 192.168.0.1:8008
 ```
+
+`--install` 在 Windows 上通过服务管理器注册 `vmworks` 服务（`sc query vmworks` 查看），
+在 Linux 上写入 `/etc/systemd/system/vmworks.service` 并执行 `systemctl enable --now vmworks`。
 
 终端输出示例：
 
@@ -190,7 +201,8 @@ ws(s)://<server>/api/vms/<vm-id>/tunnel?proto=vnc&host=<ip>&port=5900
 ## 常用命令
 
 ```bash
-vmworks --install --addr 192.168.0.1:8008      # 初始化并启动（默认本地安装）
+vmworks --addr 192.168.0.1:8008                 # 简易测试：前台运行（Ctrl-C 退出）
+vmworks --install --addr 192.168.0.1:8008       # 正式安装：注册系统服务 + 开机自启
 vmworks init --addr 0.0.0.0:8008               # 只初始化并打印密码（不启动服务）
 vmworks serve --addr 0.0.0.0:8008              # 启动服务
 vmworks host-check                            # 只读检查本机虚拟化 / GPU 直通环境

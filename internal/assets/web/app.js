@@ -7,6 +7,7 @@ const state = {
   nodes: [],
   vms: [],
   events: [],
+  assets: [],
   overview: null,
   sel: { type: 'dc', id: '' },
   tab: 'summary',
@@ -22,7 +23,9 @@ const $ = (sel, root) => (root || document).querySelector(sel);
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 
 const TABS = {
-  dc: ['summary', 'nodes', 'vms'],
+  dc: ['summary', 'nodes', 'vms', 'storage', 'network'],
+  storage: ['storage'],
+  network: ['network'],
   node: ['summary', 'vms', 'prepare', 'tasks'],
   vm: ['summary', 'hardware', 'connections', 'settings', 'tasks'],
   settings: ['general', 'security'],
@@ -33,6 +36,8 @@ const ICON = {
   node: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><rect x="5" y="5" width="6" height="6" rx="1"/><path d="M5 8h.01M11 8h.01"/></svg>',
   vm: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="8.5" rx="1.2"/><path d="M6 13.5h4"/></svg>',
   gear: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/></svg>',
+  pool: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg>',
+  net: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2"/><circle cx="3" cy="3" r="1.4"/><circle cx="13" cy="3" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="13" cy="13" r="1.4"/><path d="M4 4.2 6.4 6.4M11.6 6.4 12 4.2M6.4 9.6 4.2 11.8M9.6 9.6l2.2 2.2"/></svg>',
   search: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></svg>',
   caret: '<svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5 11 8l-5 4.5"/></svg>',
 };
@@ -228,14 +233,16 @@ function buildShell() {
 /* ---------------- 数据加载 ---------------- */
 
 async function loadAll() {
-  const [nodes, vms, events] = await Promise.all([
+  const [nodes, vms, events, assets] = await Promise.all([
     api('/api/nodes'),
     api('/api/vms'),
     api('/api/events?limit=200'),
+    api('/api/networks').catch(() => ({ nodes: [] })),
   ]);
   state.nodes = nodes.nodes || [];
   state.vms = vms.vms || [];
   state.events = events.events || [];
+  state.assets = assets.nodes || [];
   if (!state.inited) {
     state.inited = true;
     // 首次进入时展开所有带虚拟机的节点
@@ -275,6 +282,8 @@ function parseHash() {
   if (p[0] === 'node' && p[1]) return { sel: { type: 'node', id: p[1] }, tab: p[2] || 'summary' };
   if (p[0] === 'vm' && p[1]) return { sel: { type: 'vm', id: p[1] }, tab: p[2] || 'summary' };
   if (p[0] === 'settings') return { sel: { type: 'settings', id: '' }, tab: p[1] || 'general' };
+  if (p[0] === 'storage') return { sel: { type: 'storage', id: '' }, tab: 'storage' };
+  if (p[0] === 'network') return { sel: { type: 'network', id: '' }, tab: 'network' };
   return { sel: { type: 'dc', id: '' }, tab: p[1] || 'summary' };
 }
 
@@ -283,6 +292,8 @@ function writeHash() {
   if (state.sel.type === 'node') h = '#/node/' + state.sel.id + '/' + state.tab;
   else if (state.sel.type === 'vm') h = '#/vm/' + state.sel.id + '/' + state.tab;
   else if (state.sel.type === 'settings') h = '#/settings/' + state.tab;
+  else if (state.sel.type === 'storage') h = '#/storage/storage';
+  else if (state.sel.type === 'network') h = '#/network/network';
   if (location.hash !== h) history.replaceState(null, '', h);
 }
 
@@ -308,6 +319,14 @@ function renderTree() {
     <div class="tree-item ${state.sel.type === 'dc' ? 'active' : ''}" data-act="sel-dc">
       ${ICON.dc}<span class="label">${esc(t('tree.dc'))}</span>
       <span class="mute small" style="margin-left:auto">${state.nodes.length}</span>
+    </div>
+    <div class="tree-item node ${state.sel.type === 'storage' ? 'active' : ''}" data-act="sel-storage">
+      ${ICON.pool}<span class="label">${esc(t('tree.storage'))}</span>
+      <span class="mute small" style="margin-left:auto">${assetCount('pools')}</span>
+    </div>
+    <div class="tree-item node ${state.sel.type === 'network' ? 'active' : ''}" data-act="sel-network">
+      ${ICON.net}<span class="label">${esc(t('tree.network'))}</span>
+      <span class="mute small" style="margin-left:auto">${assetCount('bridges')}</span>
     </div>`;
 
   nodes.forEach((n) => {
@@ -345,6 +364,10 @@ function renderTree() {
   el.innerHTML = html;
 }
 
+function assetCount(kind) {
+  return state.assets.reduce((n, a) => n + ((a[kind] || []).length), 0);
+}
+
 function tabsFor(type) {
   return TABS[type] || ['summary'];
 }
@@ -357,6 +380,8 @@ function renderTabs() {
   if (type === 'node') title = esc((state.nodes.find((n) => n.id === state.sel.id) || {}).name || '');
   if (type === 'vm') title = esc((state.vms.find((v) => v.id === state.sel.id) || {}).name || '');
   if (type === 'settings') title = esc(t('tree.settings'));
+  if (type === 'storage') title = esc(t('tree.storage'));
+  if (type === 'network') title = esc(t('tree.network'));
 
   const tabs = tabsFor(type)
     .map((k) => `<div class="tab ${state.tab === k ? 'active' : ''}" data-act="tab" data-tab="${k}">${esc(t('tab.' + k))}</div>`)
@@ -373,7 +398,13 @@ function toolbarHTML() {
   const id = state.sel.id;
   if (t2 === 'dc') {
     return `<button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
+      <button class="btn btn-sm" data-act="refresh-assets">${esc(t('assets.probe'))}</button>
+      <button class="btn btn-primary btn-sm" data-act="create-vm">+ ${esc(t('vms.create'))}</button>
       <button class="btn btn-primary btn-sm" data-act="add-node">+ ${esc(t('nodes.add'))}</button>`;
+  }
+  if (t2 === 'storage' || t2 === 'network') {
+    return `<button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
+      <button class="btn btn-sm" data-act="refresh-assets">${esc(t('assets.probe'))}</button>`;
   }
   if (t2 === 'node') {
     const n = state.nodes.find((x) => x.id === id) || {};
@@ -381,6 +412,7 @@ function toolbarHTML() {
     return `<button class="btn btn-sm" data-act="node-terminal" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.terminal'))}</button>
       <button class="btn btn-sm" data-act="node-exec" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.exec'))}</button>
       <button class="btn btn-sm" data-act="node-inventory" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.inventory'))}</button>
+      <button class="btn btn-sm" data-act="create-vm" data-id="${esc(id)}" ${on ? '' : 'disabled'}>+ ${esc(t('vms.create'))}</button>
       <button class="btn btn-sm btn-danger" data-act="node-delete" data-id="${esc(id)}" data-name="${esc(n.name || '')}">${esc(t('action.delete'))}</button>`;
   }
   if (t2 === 'vm') {
@@ -392,6 +424,7 @@ function toolbarHTML() {
       <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="${running ? 'shutdown' : 'start'}" ${online ? '' : 'disabled'}>${esc(running ? t('vms.shutdown') : t('vms.start'))}</button>
       <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="reboot" ${online && running ? '' : 'disabled'}>${esc(t('vms.reboot'))}</button>
       <button class="btn btn-sm btn-danger" data-act="vm-action" data-id="${esc(id)}" data-vm-action="destroy" ${online && running ? '' : 'disabled'}>${esc(t('vms.forceoff'))}</button>
+      <button class="btn btn-sm btn-danger" data-act="vm-delete" data-id="${esc(id)}" data-name="${esc(vm.name || '')}" ${online ? '' : 'disabled'}>${esc(t('vms.remove'))}</button>
       <button class="btn btn-sm" data-act="vm-actions" data-id="${esc(id)}" data-name="${esc(vm.name || '')}">&hellip;</button>`;
   }
   return '';
@@ -421,6 +454,8 @@ async function renderContent() {
 function dcView() {
   if (state.tab === 'nodes') return dcNodes();
   if (state.tab === 'vms') return dcVMs();
+  if (state.tab === 'storage') return storageView();
+  if (state.tab === 'network') return networkView();
   const s = {
     nodes_total: state.nodes.length,
     nodes_online: state.nodes.filter((n) => n.online).length,
@@ -538,6 +573,125 @@ function vmsTable(list) {
     </tbody></table></div>`;
 }
 
+/* ---------------- 数据中心 · 存储与网络 ---------------- */
+
+const POOL_TYPE_LABEL = {
+  dir: 'pool.type_dir',
+  logical: 'pool.type_lvm',
+  netfs: 'pool.type_nfs',
+  fs: 'pool.type_fs',
+  iscsi: 'pool.type_iscsi',
+  disk: 'pool.type_disk',
+};
+
+function poolTypeBadge(kind) {
+  const key = POOL_TYPE_LABEL[kind] || '';
+  return `<span class="badge badge-offline">${esc(key ? t(key) : kind || '—')}</span>`;
+}
+
+function fmtCap(gb) {
+  if (!gb) return '—';
+  if (gb >= 1024) return (gb / 1024).toFixed(gb >= 10240 ? 0 : 1) + ' TB';
+  return gb + ' GB';
+}
+
+// storageView 汇总所有节点的存储池 / 本地目录 / LVM / NFS。
+function storageView() {
+  const groups = state.assets;
+  if (!groups.length) return `<div class="empty">${esc(t('assets.empty'))}</div>`;
+  const panels = groups
+    .map((g) => {
+      const pools = g.pools || [];
+      const rows = pools
+        .map((p) => {
+          const used = p.capacity_gb && p.alloc_gb ? Math.min(100, Math.round((p.alloc_gb / p.capacity_gb) * 100)) : 0;
+          return `<tr>
+            <td><strong>${esc(p.name)}</strong>${p.managed ? '' : ` <span class="small mute">(${esc(t('pool.detected'))})</span>`}</td>
+            <td>${poolTypeBadge(p.type)}</td>
+            <td class="mono small">${esc(p.target || '—')}</td>
+            <td class="mono small">${esc(p.source || '—')}</td>
+            <td class="small">${esc(p.state || '—')}${p.autostart ? ` · ${esc(t('pool.autostart'))}` : ''}</td>
+            <td class="small nowrap">${fmtCap(p.capacity_gb)}</td>
+            <td class="small nowrap">${fmtCap(p.alloc_gb)} <span class="mute">(${used}%)</span></td>
+            <td class="small nowrap">${fmtCap(p.avail_gb)}</td>
+            <td class="small">${(p.volumes || []).length || '—'}</td>
+          </tr>`;
+        })
+        .join('');
+      return `<div class="panel" style="margin-bottom:12px">
+        <div class="panel-head">${esc(g.node_name)}
+          ${g.online ? '' : `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`}
+          <div class="spacer"></div>
+          <span class="small mute">${esc(t('assets.updated'))} ${esc(g.ts ? fmtAgo(g.ts) : '—')}</span>
+        </div>
+        ${
+          pools.length
+            ? `<div class="table-wrap"><table class="table"><thead><tr>
+                <th>${esc(t('pool.name'))}</th><th>${esc(t('pool.type'))}</th><th>${esc(t('pool.target'))}</th>
+                <th>${esc(t('pool.source'))}</th><th>${esc(t('pool.state'))}</th><th>${esc(t('pool.capacity'))}</th>
+                <th>${esc(t('pool.used'))}</th><th>${esc(t('pool.avail'))}</th><th>${esc(t('pool.volumes'))}</th>
+              </tr></thead><tbody>${rows}</tbody></table></div>`
+            : `<div class="empty">${esc(t('pool.empty'))}</div>`
+        }
+      </div>`;
+    })
+    .join('');
+  return `<p class="hint" style="margin:0 0 10px">${esc(t('pool.hint'))}</p>${panels}`;
+}
+
+// networkView 汇总所有节点的网桥，以及挂在网桥上的虚拟机。
+function networkView() {
+  const groups = state.assets;
+  if (!groups.length) return `<div class="empty">${esc(t('assets.empty'))}</div>`;
+  const panels = groups
+    .map((g) => {
+      const bridges = g.bridges || [];
+      const rows = bridges
+        .map((b) => {
+          const vms = b.vms || [];
+          const vmLinks = vms.length
+            ? vms
+                .map(
+                  (name) =>
+                    `<span class="badge badge-running" style="cursor:pointer" data-act="sel-vm-name" data-node="${esc(g.node_id)}" data-name="${esc(name)}">${esc(name)}</span>`
+                )
+                .join(' ')
+            : `<span class="mute small">—</span>`;
+          return `<tr>
+            <td><strong>${esc(b.name)}</strong></td>
+            <td><span class="badge badge-offline">${esc(b.type === 'bridge' ? t('net.kernel_bridge') : t('net.libvirt_net'))}</span></td>
+            <td class="mono small">${esc(b.device || '—')}</td>
+            <td class="small">${esc(b.mode || '—')}</td>
+            <td>${b.active ? `<span class="badge badge-running">${esc(t('net.active'))}</span>` : `<span class="badge badge-stopped">${esc(t('net.inactive'))}</span>`}
+              ${b.autostart ? `<span class="badge badge-online">${esc(t('vms.autostart'))}</span>` : ''}</td>
+            <td class="mono small">${esc((b.addresses || []).join(', ') || b.subnet || '—')}</td>
+            <td class="small mono">${esc(b.dhcp || '—')}</td>
+            <td class="small">${vms.length}</td>
+            <td>${vmLinks}</td>
+          </tr>`;
+        })
+        .join('');
+      return `<div class="panel" style="margin-bottom:12px">
+        <div class="panel-head">${esc(g.node_name)}
+          ${g.online ? '' : `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`}
+          <div class="spacer"></div>
+          <span class="small mute">${esc(t('assets.updated'))} ${esc(g.ts ? fmtAgo(g.ts) : '—')}</span>
+        </div>
+        ${
+          bridges.length
+            ? `<div class="table-wrap"><table class="table"><thead><tr>
+                <th>${esc(t('net.name'))}</th><th>${esc(t('net.type'))}</th><th>${esc(t('net.device'))}</th>
+                <th>${esc(t('net.mode'))}</th><th>${esc(t('net.state'))}</th><th>${esc(t('net.address'))}</th>
+                <th>DHCP</th><th>${esc(t('net.vms'))}</th><th>${esc(t('net.attached'))}</th>
+              </tr></thead><tbody>${rows}</tbody></table></div>`
+            : `<div class="empty">${esc(t('net.empty'))}</div>`
+        }
+      </div>`;
+    })
+    .join('');
+  return `<p class="hint" style="margin:0 0 10px">${esc(t('net.hint'))}</p>${panels}`;
+}
+
 /* ---------------- 节点 ---------------- */
 
 async function nodeView() {
@@ -645,6 +799,7 @@ async function vmView() {
   const protos = data.protocols || [];
 
   if (state.tab === 'hardware') {
+    const disks = vm.disks || [];
     const rows = [
       [t('vms.vcpus'), vm.vcpus || '—'],
       [t('vms.memory'), fmtMem(vm.memory_mb)],
@@ -654,11 +809,20 @@ async function vmView() {
       ['OS', esc(vm.os || '—')],
       [t('vms.autostart'), vm.autostart ? 'yes' : 'no'],
       [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span>`],
+      [t('vms.qga'), qgaBadge(vm.qga)],
     ];
+    const diskRows = disks.length
+      ? `<div class="table-wrap"><table class="table"><thead><tr>
+          <th>${esc(t('vms.disk_path'))}</th></tr></thead><tbody>
+          ${disks.map((d) => `<tr><td class="mono small">${esc(d)}</td></tr>`).join('')}
+        </tbody></table></div>`
+      : `<div class="panel-body"><p class="hint">${esc(t('vms.no_disks'))}</p></div>`;
     return `
       <div class="pane">
         <div class="panel"><div class="panel-head">${esc(t('tab.hardware'))}</div>
           <div class="proplist">${rows.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
+          <div class="panel-head">${esc(t('vms.disks'))}<span class="mute small">${disks.length}</span></div>
+          ${diskRows}
         </div>
         <div class="panel"><div class="panel-head">${esc(t('ui.notes'))}</div>
           <div class="panel-body"><p class="hint">${esc(vm.notes || t('ui.no_notes'))}</p></div>
@@ -759,7 +923,9 @@ async function vmView() {
     ['UUID', `<span class="mono small">${esc(vm.uuid || '—')}</span>`],
     ['VNC', vm.vnc_port ? `<span class="mono">127.0.0.1:${vm.vnc_port}</span>` : '—'],
     [t('vms.autostart'), vm.autostart ? 'yes' : 'no'],
+    [t('vms.qga'), qgaBadge(vm.qga)],
   ];
+  const online = data.node_online !== false;
   return `
     <div class="pane">
       <div class="panel">
@@ -773,14 +939,41 @@ async function vmView() {
             <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="start">${esc(t('vms.start'))}</button>
             <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>
             <button class="btn btn-sm" data-act="tab-jump" data-tab="settings">${esc(t('tab.settings'))}</button>
+            <button class="btn btn-sm btn-danger" data-act="vm-delete" data-id="${esc(vm.id)}" data-name="${esc(vm.name || '')}" ${online ? '' : 'disabled'}>${esc(t('vms.remove'))}</button>
           </div>
         </div>
       </div>
       <div class="panel">
+        <div class="panel-head">${esc(t('qga.title'))}</div>
+        <div class="panel-body">
+          <div class="kv">
+            <div class="k">${esc(t('qga.channel'))}</div><div class="v">${vm.qga ? `<span class="badge badge-running">${esc(t('qga.configured'))}</span>` : `<span class="badge badge-stopped">${esc(t('qga.not_configured'))}</span>`}</div>
+            <div class="k">${esc(t('qga.guest'))}</div><div class="v small mute">${esc(t('qga.guest_hint'))}</div>
+          </div>
+          <div class="row tight mt8">
+            <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="status" ${online ? '' : 'disabled'}>${esc(t('qga.check'))}</button>
+            <button class="btn btn-sm btn-primary" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="install" data-os="${esc(vmQgaOS(vm))}" ${online ? '' : 'disabled'}>${esc(t('qga.install'))}</button>
+          </div>
+          <pre class="code hidden mt8" id="qga-out" style="max-height:200px;overflow:auto"></pre>
+        </div>
         <div class="panel-head">${esc(t('ui.notes'))}</div>
         <div class="panel-body"><p class="hint">${esc(vm.notes || t('ui.no_notes'))}</p></div>
       </div>
     </div>`;
+}
+
+// qgaBadge 展示 qemu-guest-agent 通道配置状态。
+function qgaBadge(on) {
+  return on
+    ? `<span class="badge badge-running">${esc(t('qga.configured'))}</span>`
+    : `<span class="badge badge-stopped">${esc(t('qga.not_configured'))}</span>`;
+}
+
+// vmQgaOS 依据虚机 OS 字段猜测 guest 类型（用于选择安装方式）。
+function vmQgaOS(vm) {
+  const s = String(vm.os || '').toLowerCase();
+  if (s.indexOf('win') >= 0) return 'windows';
+  return 'linux';
 }
 
 function protocolCards(vm, protos) {
@@ -930,6 +1123,8 @@ function select(type, id) {
     if (vm) state.expanded[vm.node_id] = true;
   }
   if (type === 'settings') state.tab = 'general';
+  if (type === 'storage') state.tab = 'storage';
+  if (type === 'network') state.tab = 'network';
   writeHash();
   render();
 }
@@ -1041,6 +1236,213 @@ async function createNode() {
   }
 }
 
+function nodeAssets(nodeId) {
+  const a = state.assets.find((x) => x.node_id === nodeId) || {};
+  return { pools: a.pools || [], bridges: a.bridges || [] };
+}
+
+// openCreateVM 打开创建虚拟机弹窗。
+function openCreateVM(nodeId) {
+  const nodes = state.nodes.filter((n) => n.online);
+  if (!nodes.length) {
+    toast(t('vms.create_no_node'), true);
+    return;
+  }
+  const cur = nodeId && nodes.some((n) => n.id === nodeId) ? nodeId : nodes[0].id;
+  openModal({
+    title: t('vms.create'),
+    wide: true,
+    body: `
+      <div class="grid-2">
+        <div class="field"><label>${esc(t('vms.node'))}</label>
+          <select id="cv-node">${nodes.map((n) => `<option value="${esc(n.id)}" ${n.id === cur ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select>
+        </div>
+        <div class="field"><label>${esc(t('vms.name'))}</label><input id="cv-name" placeholder="u2204-01" /></div>
+        <div class="field"><label>${esc(t('vms.vcpus'))}</label><input type="number" id="cv-vcpus" value="2" min="1" max="128" /></div>
+        <div class="field"><label>${esc(t('vms.memory'))} (MB)</label><input type="number" id="cv-mem" value="2048" min="512" step="512" /></div>
+        <div class="field"><label>${esc(t('vms.disk_size'))} (GB)</label><input type="number" id="cv-disk" value="20" min="1" /></div>
+        <div class="field"><label>${esc(t('vms.storage'))}</label><select id="cv-pool"></select></div>
+        <div class="field"><label>${esc(t('vms.network'))}</label><select id="cv-net"></select></div>
+        <div class="field"><label>${esc(t('vms.iso'))}</label><input id="cv-iso" placeholder="/var/lib/libvirt/images/ubuntu-22.04-live.iso" /></div>
+        <div class="field"><label>${esc(t('vms.os_variant'))}</label>
+          <input id="cv-variant" placeholder="ubuntu22.04" list="cv-variant-list" />
+          <datalist id="cv-variant-list">
+            ${['ubuntu22.04', 'ubuntu24.04', 'debian12', 'centos-stream9', 'rocky9', 'win10', 'win11', 'win2k22']
+              .map((v) => `<option value="${v}"></option>`)
+              .join('')}
+          </datalist>
+        </div>
+        <div class="field"><label>${esc(t('vms.autostart'))}</label>
+          <label class="row" style="color:var(--text)"><input type="checkbox" id="cv-autostart" /> ${esc(t('vms.autostart'))}</label>
+        </div>
+      </div>
+      <p class="hint">${esc(t('vms.create_hint'))}</p>
+      <pre class="code hidden" id="cv-out" style="max-height:220px;overflow:auto"></pre>`,
+    footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
+      <button class="btn btn-primary" data-act="do-create-vm">${esc(t('vms.create'))}</button>`,
+  });
+  const fill = () => {
+    const id = $('#cv-node').value;
+    const a = nodeAssets(id);
+    const poolSel = $('#cv-pool');
+    poolSel.innerHTML = a.pools.length
+      ? a.pools
+          .map((p) => {
+            const val = p.managed ? p.name : p.target || p.name;
+            return `<option value="${esc(val)}">${esc(p.name)} · ${esc(p.type)}</option>`;
+          })
+          .join('')
+      : `<option value="">/var/lib/libvirt/images (${esc(t('pool.default'))})</option>`;
+    const netSel = $('#cv-net');
+    const nets = a.bridges.filter((b) => b.active !== false);
+    netSel.innerHTML = nets.length
+      ? nets
+          .map((b) => {
+            const val = b.type === 'bridge' ? 'bridge:' + b.device : b.name;
+            return `<option value="${esc(val)}">${esc(b.name)}${b.subnet ? ' · ' + esc(b.subnet) : ''}</option>`;
+          })
+          .join('')
+      : `<option value="default">default</option>`;
+  };
+  $('#cv-node').addEventListener('change', fill);
+  fill();
+  const nameInput = $('#cv-name');
+  nameInput.value = 'vm-' + new Date().toISOString().slice(5, 19).replace(/[-:T]/g, '');
+  nameInput.focus();
+  nameInput.select();
+}
+
+async function doCreateVM() {
+  const nodeId = $('#cv-node').value;
+  const body = {
+    name: $('#cv-name').value.trim(),
+    vcpus: parseInt($('#cv-vcpus').value, 10) || 2,
+    memory_mb: parseInt($('#cv-mem').value, 10) || 2048,
+    disk_size_gb: parseInt($('#cv-disk').value, 10) || 20,
+    pool: $('#cv-pool').value,
+    network: $('#cv-net').value,
+    iso: $('#cv-iso').value.trim(),
+    os_variant: $('#cv-variant').value.trim(),
+    autostart: $('#cv-autostart').checked,
+    start: true,
+  };
+  if (!body.name) {
+    toast(t('vms.name'), true);
+    return;
+  }
+  const out = $('#cv-out');
+  out.classList.remove('hidden');
+  out.textContent = t('vms.creating');
+  try {
+    const res = await api('/api/nodes/' + nodeId + '/vms', { method: 'POST', body });
+    out.textContent = (res.output || '').trim() || t('vms.create_ok');
+    if (res.exit_code !== 0) {
+      toast(t('vms.create_fail'), true);
+      return;
+    }
+    toast(t('vms.create_ok'));
+    setTimeout(async () => {
+      try {
+        await loadAll();
+      } catch (e) {}
+      render();
+    }, 1200);
+  } catch (e) {
+    out.textContent = e.message;
+    toast(e.message, true);
+  }
+}
+
+// openVMDelete 打开删除虚拟机弹窗（保留磁盘 / 彻底删除）。
+function openVMDelete(id, name) {
+  const diskinfo = (state.vms.find((v) => v.id === id) || {}).disks || [];
+  openModal({
+    title: t('vms.remove') + ' · ' + name,
+    body: `
+      <p class="hint">${esc(t('vms.remove_hint'))}</p>
+      ${
+        diskinfo.length
+          ? `<div class="mt8"><div class="small mute">${esc(t('vms.disks'))}:</div>
+             <pre class="code" style="max-height:120px;overflow:auto">${esc(diskinfo.join('\n'))}</pre></div>`
+          : ''
+      }
+      <div class="row mt16">
+        <button class="btn" data-act="do-vm-delete" data-id="${esc(id)}" data-name="${esc(name)}" data-wipe="0">${esc(t('vms.remove_keep_disks'))}</button>
+        <button class="btn btn-danger" data-act="do-vm-delete" data-id="${esc(id)}" data-name="${esc(name)}" data-wipe="1">${esc(t('vms.wipe'))}</button>
+      </div>`,
+    footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>`,
+  });
+}
+
+async function removeVM(id, name, wipe) {
+  const msg = wipe ? t('vms.wipe_confirm', { name }) : t('vms.remove_confirm', { name });
+  if (!window.confirm(msg)) return;
+  try {
+    const res = await api('/api/vms/' + id, { method: 'DELETE', body: { remove_disks: !!wipe, force: true } });
+    if (res.exit_code !== 0) {
+      toast(((res.output || '').trim() || t('vms.remove_fail')).slice(0, 300), true);
+      return;
+    }
+    toast(wipe ? t('vms.wiped') : t('vms.removed'));
+    closeModal();
+    state.sel = { type: 'dc', id: '' };
+    state.tab = 'vms';
+    await loadAll();
+    writeHash();
+    render();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// vmQGA 检测 / 安装 qemu-guest-agent。
+async function vmQGA(id, action, osType) {
+  const box = $('#qga-out');
+  if (box) {
+    box.classList.remove('hidden');
+    box.textContent = action === 'install' ? t('qga.installing') : t('action.loading');
+  }
+  try {
+    const res = await api('/api/vms/' + id + '/qga', { method: 'POST', body: { action, os_type: osType || 'linux' } });
+    const lines = [
+      t('qga.channel') + ': ' + (res.configured ? 'OK' : '—'),
+      t('qga.running') + ': ' + (res.running ? 'OK' : '—'),
+    ];
+    if (res.output) lines.push('', (res.output || '').trim());
+    if (res.hint) lines.push('', res.hint);
+    if (box) box.textContent = lines.join('\n');
+    if (action === 'install') {
+      toast(res.exit_code === 0 ? t('qga.install_done') : t('qga.install_fail'), res.exit_code !== 0);
+      setTimeout(async () => {
+        try {
+          await loadAll();
+        } catch (e) {}
+        render();
+      }, 1500);
+    } else {
+      toast(res.running ? t('qga.running') : t('qga.not_running'));
+    }
+  } catch (e) {
+    if (box) box.textContent = e.message;
+    toast(e.message, true);
+  }
+}
+
+// refreshAssets 让所有在线节点重新采集网络与存储清单。
+async function refreshAssets() {
+  const online = state.nodes.filter((n) => n.online);
+  await Promise.all(
+    online.map((n) => api('/api/nodes/' + n.id + '/inventory', { method: 'POST' }).catch(() => {}))
+  );
+  toast(t('assets.probing'));
+  setTimeout(async () => {
+    try {
+      await loadAll();
+    } catch (e) {}
+    render();
+  }, 2500);
+}
+
 function openNodeExec(id) {
   openModal({
     title: t('nodes.exec'),
@@ -1080,6 +1482,7 @@ function openVMActions(id, name) {
         <button class="btn" data-act="vm-action" data-id="${esc(id)}" data-vm-action="reboot">${esc(t('vms.reboot'))}</button>
         <button class="btn" data-act="vm-action" data-id="${esc(id)}" data-vm-action="suspend">${esc(t('state.paused'))}</button>
         <button class="btn btn-danger" data-act="vm-action" data-id="${esc(id)}" data-vm-action="destroy">${esc(t('vms.forceoff'))}</button>
+        <button class="btn btn-danger" data-act="vm-delete" data-id="${esc(id)}" data-name="${esc(name)}">${esc(t('vms.remove'))}</button>
       </div>
       <p class="small mute mt16">${esc(t('vms.force_confirm', { name }))}</p>`,
     footer: `<button class="btn" data-act="close-modal">${esc(t('action.close'))}</button>`,
@@ -1412,7 +1815,7 @@ function startAutoRefresh() {
     renderTree();
     renderTabs();
     renderDock();
-    if (['summary', 'vms', 'nodes', 'tasks'].indexOf(state.tab) >= 0 && state.sel.type !== 'settings') {
+    if (['summary', 'vms', 'nodes', 'tasks', 'storage', 'network'].indexOf(state.tab) >= 0 && state.sel.type !== 'settings') {
       renderContent();
     }
   }, 15000);
@@ -1449,6 +1852,38 @@ document.addEventListener('click', async (ev) => {
       break;
     case 'sel-settings':
       select('settings', '');
+      break;
+    case 'sel-storage':
+      select('storage', '');
+      break;
+    case 'sel-network':
+      select('network', '');
+      break;
+    case 'sel-vm-name': {
+      const nodeId = target.dataset.node;
+      const name = target.dataset.name;
+      const found = state.vms.find((v) => v.node_id === nodeId && v.name === name);
+      if (found) select('vm', found.id);
+      else toast(t('vms.not_found'), true);
+      break;
+    }
+    case 'refresh-assets':
+      refreshAssets();
+      break;
+    case 'create-vm':
+      openCreateVM(id);
+      break;
+    case 'do-create-vm':
+      doCreateVM();
+      break;
+    case 'vm-delete':
+      openVMDelete(id, target.dataset.name || '');
+      break;
+    case 'do-vm-delete':
+      removeVM(id, target.dataset.name || '', target.dataset.wipe === '1');
+      break;
+    case 'vm-qga':
+      vmQGA(id, target.dataset.qgaAction, target.dataset.os);
       break;
     case 'toggle-node':
       ev.stopPropagation();

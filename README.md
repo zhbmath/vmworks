@@ -17,11 +17,16 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
 | Feature | Detail |
 | --- | --- |
 | Single binary | Fully static (`CGO_ENABLED=0`), one binary for the server, one for the agent |
-| Local install | `./vmworks --install --addr 192.168.0.1:8008` serves on 8008 and prints the login URL + admin password |
+| Quick run | `./vmworks --addr 192.168.0.1:8008` serves in the foreground — handy for a quick test (Ctrl-C to quit) |
+| Local install | `./vmworks --install --addr 192.168.0.1:8008` creates the admin account and registers the program as a system service (Windows SCM / Linux systemd) with auto-start |
 | One-line deploy | `bash <(curl -fsSL https://dl.vmworks.ai/install.sh)` (see `scripts/install.sh`) |
 | Node onboarding | Console generates a one-time join token → run one command on the host → the agent dials back |
-| VM inventory | Collects libvirt/KVM VMs (name, state, vCPU, memory, IP, VNC port) via `virsh` |
+| VM inventory | Collects libvirt/KVM VMs (name, state, vCPU, memory, IP, VNC port, disk paths) via `virsh` |
 | Power actions | start / shutdown / reboot / destroy / suspend / resume, executed through the agent |
+| VM lifecycle | Create (virt-install, qcow2 + virtio + selected bridge/ISO), undefine, destroy, and delete-with-disks (removes the qcow2 files) |
+| Storage module | Datacenter → Storage: libvirt pools (dir / logical / netfs / fs) plus host local directories, LVM volume groups and NFS mounts |
+| Network module | Datacenter → Network: libvirt networks (virbr0 / NAT) and host kernel bridges (br0 …) with the VMs attached to each |
+| Guest agent | Detects the qemu-guest-agent channel and whether the agent runs in the guest, with per-OS (Linux / Windows) install & configure flows |
 | Web terminals | Host shell and VM SSH terminal, both in the browser, tunnelled through the agent |
 | Protocols | Per-VM **SSH / RDP / VNC / SPICE / RustDesk** connection URIs, client commands and `.rdp` download |
 | i18n | Chinese / English switch in the console |
@@ -52,11 +57,18 @@ VM network.
 
 ## Quick start
 
-### Local install
+### Quick run vs. install
 
 ```bash
+# Quick test: serve in the foreground, Ctrl-C to quit
+./vmworks --addr 192.168.0.1:8008
+
+# Real install: create the admin user, register a system service and enable it, then return
 ./vmworks --install --addr 192.168.0.1:8008
 ```
+
+On Windows `--install` creates the `vmworks` service (`sc query vmworks`); on Linux it writes
+`/etc/systemd/system/vmworks.service` and runs `systemctl enable --now vmworks`.
 
 ```
 ============================================================
@@ -165,7 +177,8 @@ ws(s)://<server>/api/vms/<vm-id>/tunnel?proto=vnc&host=<ip>&port=5900
 ## Commands
 
 ```bash
-vmworks --install --addr 192.168.0.1:8008   # initialize and serve
+vmworks --addr 192.168.0.1:8008             # quick test: serve in the foreground
+vmworks --install --addr 192.168.0.1:8008   # install as a system service (auto-start)
 vmworks init --addr 0.0.0.0:8008            # initialize only (prints password)
 vmworks serve --addr 0.0.0.0:8008           # serve
 vmworks host-check                          # read-only host / GPU passthrough check
