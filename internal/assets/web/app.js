@@ -1283,7 +1283,7 @@ async function vmView() {
     : `<span class="mute small">${esc(t('vms.os_unknown'))}</span>`;
   const osDetect =
     vm.qga && online
-      ? ` <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="osinfo" title="${esc(t('vms.os_detect_hint'))}" style="height:20px;padding:0 8px;font-size:11px">${esc(t('vms.os_detect'))}</button>`
+      ? ` <button class="btn btn-primary btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="osinfo" title="${esc(t('vms.os_detect_hint'))}" style="height:20px;padding:0 8px;font-size:11px">${esc(t('vms.os_detect'))}</button>`
       : '';
 
   const rows = [
@@ -1324,11 +1324,11 @@ async function vmView() {
           </div>
           <div class="row tight mt8">
             <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="status" ${online ? '' : 'disabled'}>${esc(t('qga.check'))}</button>
-            <button class="btn btn-sm btn-primary" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="install" data-os="${esc(vmQgaOS(vm))}" ${online ? '' : 'disabled'}>${esc(t('qga.install'))}</button>
+            <button class="btn btn-sm ${vm.qga ? '' : 'btn-primary'}" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="install" data-os="${esc(vmQgaOS(vm))}" ${online ? '' : 'disabled'} title="${vm.qga ? esc(t('qga.installed_hint')) : ''}">${esc(t('qga.install'))}</button>
           </div>
           <div class="row tight mt8">
             <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="enable-rdp" ${online ? '' : 'disabled'}>${esc(t('qga.rdp'))}</button>
-            <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="osinfo" ${online ? '' : 'disabled'}>${esc(t('vms.os_detect'))}</button>
+            <button class="btn btn-primary btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="osinfo" ${online ? '' : 'disabled'}>${esc(t('vms.os_detect'))}</button>
           </div>
           <p class="hint">${esc(t('qga.rdp_hint'))}</p>
           <pre class="code hidden mt8" id="qga-out" style="max-height:200px;overflow:auto"></pre>
