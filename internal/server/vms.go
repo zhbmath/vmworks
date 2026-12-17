@@ -502,7 +502,7 @@ func (s *Server) handleVMConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVMRDPFile(w http.ResponseWriter, r *http.Request) {
-	vm, _, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVM(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -529,15 +529,32 @@ func (s *Server) handleVMRDPFile(w http.ResponseWriter, r *http.Request) {
 	full := r.URL.Query().Get("full") == "1"
 
 	body := rdpFileContent(host, port, user, vw, vh, full)
-	filename := strings.NewReplacer(" ", "_", "/", "_", "\\", "_").Replace(vm.Name) + ".rdp"
+	filename := downloadName(vm.Name, node.Name, ".rdp")
 	w.Header().Set("Content-Type", "application/rdp; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	_, _ = w.Write([]byte(body))
 }
 
+// downloadName 生成连接文件的下载名：<虚机名>_<节点名>.<ext>，
+// 便于分辨虚机所在节点，也避免不同节点上的同名虚机下载后互相覆盖。
+func downloadName(vmName, nodeName, ext string) string {
+	repl := strings.NewReplacer(
+		" ", "_", "/", "_", "\\", "_", ":", "_", "*", "_",
+		"?", "_", `"`, "_", "<", "_", ">", "_", "|", "_",
+	)
+	base := strings.Trim(repl.Replace(strings.TrimSpace(vmName)), "_")
+	if base == "" {
+		base = "vm"
+	}
+	if node := strings.Trim(repl.Replace(strings.TrimSpace(nodeName)), "_"); node != "" {
+		base += "_" + node
+	}
+	return base + ext
+}
+
 // handleVMVNCFile 下发 UltraVNC Viewer 可直接打开的 .vnc 连接文件。
 func (s *Server) handleVMVNCFile(w http.ResponseWriter, r *http.Request) {
-	vm, _, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVM(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -548,7 +565,7 @@ func (s *Server) handleVMVNCFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	port := normalizeVNCPort(vm.VNCPort)
-	filename := strings.NewReplacer(" ", "_", "/", "_", "\\", "_").Replace(vm.Name) + ".vnc"
+	filename := downloadName(vm.Name, node.Name, ".vnc")
 	w.Header().Set("Content-Type", "application/x-vnc; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	_, _ = w.Write([]byte(vncFileContent(host, port)))

@@ -92,3 +92,21 @@ func TestVNCFileContent(t *testing.T) {
 		}
 	}
 }
+
+// 下载文件名应为 <虚机名>_<节点名>.<ext>，并过滤掉文件系统非法字符。
+func TestDownloadName(t *testing.T) {
+	cases := []struct {
+		vm, node, ext, want string
+	}{
+		{"u2204-01", "zp-nc224", ".rdp", "u2204-01_zp-nc224.rdp"},
+		{"u2204-01", "zp-nc224", ".vnc", "u2204-01_zp-nc224.vnc"},
+		{"web 01", "node/1", ".rdp", "web_01_node_1.rdp"},
+		{`a"b:c`, "", ".rdp", "a_b_c.rdp"},
+		{"", "", ".vnc", "vm.vnc"},
+	}
+	for _, c := range cases {
+		if got := downloadName(c.vm, c.node, c.ext); got != c.want {
+			t.Errorf("downloadName(%q,%q,%q) = %q, want %q", c.vm, c.node, c.ext, got, c.want)
+		}
+	}
+}
