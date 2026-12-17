@@ -34,6 +34,7 @@ const TABS = {
 const ICON = {
   dc: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/><circle cx="4.6" cy="4.5" r=".7" fill="currentColor" stroke="none"/><circle cx="4.6" cy="11.5" r=".7" fill="currentColor" stroke="none"/></svg>',
   node: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><rect x="5" y="5" width="6" height="6" rx="1"/><path d="M5 8h.01M11 8h.01"/></svg>',
+  group: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.4c0-.8.6-1.4 1.4-1.4h3.1l1.3 1.5h4.8c.8 0 1.4.6 1.4 1.4v5.3c0 .8-.6 1.4-1.4 1.4H3.4c-.8 0-1.4-.6-1.4-1.4V4.4Z"/></svg>',
   vm: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="8.5" rx="1.2"/><path d="M6 13.5h4"/></svg>',
   gear: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/></svg>',
   pool: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg>',
@@ -320,46 +321,54 @@ function renderTree() {
   const nodes = state.nodes.filter((n) => hit(n.name) || hit(n.hostname) || hit(n.address));
   const vmOf = (id) => state.vms.filter((v) => v.node_id === id && (hit(v.name) || hit(v.ip)));
 
+  // 「节点」分组：与存储 / 网络平级，节点列表放在它下面（默认展开，搜索时强制展开）
+  const groupOpen = !!q || state.expanded['nodes:group'] !== false;
+
   let html = `
     <div class="tree-item ${state.sel.type === 'dc' ? 'active' : ''}" data-act="sel-dc">
       ${ICON.dc}<span class="label">${esc(t('tree.dc'))}</span>
       <span class="mute small" style="margin-left:auto">${state.nodes.length}</span>
     </div>
     ${treeScopeRow('storage', 'dc', '', 22)}
-    ${treeScopeRow('network', 'dc', '', 22)}`;
+    ${treeScopeRow('network', 'dc', '', 22)}
+    <div class="tree-item group" style="padding-left:22px" data-act="toggle-nodes">
+      <span class="tree-caret ${groupOpen ? 'open' : ''}">${ICON.caret}</span>
+      ${ICON.group}<span class="label">${esc(t('tree.nodes'))}</span>
+      <span class="mute small" style="margin-left:auto">${state.nodes.length}</span>
+    </div>`;
 
-  nodes.forEach((n) => {
+  if (groupOpen) nodes.forEach((n) => {
     const vms = vmOf(n.id);
     const open = !!state.expanded[n.id];
     const active = state.sel.type === 'node' && state.sel.id === n.id;
     html += `
-      <div class="tree-item node ${active ? 'active' : ''}" data-act="sel-node" data-id="${esc(n.id)}">
+      <div class="tree-item node ${active ? 'active' : ''}" style="padding-left:40px" data-act="sel-node" data-id="${esc(n.id)}">
         <span class="tree-caret ${open ? 'open' : ''}" data-act="toggle-node" data-id="${esc(n.id)}">${ICON.caret}</span>
         ${ICON.node}<span class="label">${esc(n.name)}</span>
         <span class="dot-state ${n.online ? 'on' : 'off'}"></span>
       </div>`;
     if (open) {
-      html += treeScopeRow('storage', 'node', n.id, 40) + treeScopeRow('network', 'node', n.id, 40);
+      html += treeScopeRow('storage', 'node', n.id, 58) + treeScopeRow('network', 'node', n.id, 58);
       vms.forEach((v) => {
         const running = String(v.state || '').toLowerCase() === 'running';
         const vactive = state.sel.type === 'vm' && state.sel.id === v.id;
         const vopen = !!state.expanded['vm:' + v.id];
         html += `
-          <div class="tree-item vm ${vactive ? 'active' : ''}" data-act="sel-vm" data-id="${esc(v.id)}">
+          <div class="tree-item vm ${vactive ? 'active' : ''}" style="padding-left:58px" data-act="sel-vm" data-id="${esc(v.id)}">
             <span class="tree-caret ${vopen ? 'open' : ''}" data-act="toggle-vm" data-id="${esc(v.id)}">${ICON.caret}</span>
             ${ICON.vm}<span class="label">${esc(v.name)}</span>
             <span class="dot-state ${running ? 'run' : 'stop'}"></span>
           </div>`;
         if (vopen) {
-          html += treeScopeRow('storage', 'vm', v.id, 58) + treeScopeRow('network', 'vm', v.id, 58);
+          html += treeScopeRow('storage', 'vm', v.id, 76) + treeScopeRow('network', 'vm', v.id, 76);
         }
       });
-      if (!vms.length) html += `<div class="tree-empty" style="padding:4px 12px 6px 40px">${esc(t('ui.no_vms'))}</div>`;
+      if (!vms.length) html += `<div class="tree-empty" style="padding:4px 12px 6px 58px">${esc(t('ui.no_vms'))}</div>`;
     }
   });
 
   if (!nodes.length) {
-    html += `<div class="tree-empty">${esc(state.q ? t('ui.search_none') : t('tree.empty'))}</div>`;
+    html += `<div class="tree-empty" style="padding-left:40px">${esc(state.q ? t('ui.search_none') : t('tree.empty'))}</div>`;
   }
 
   html += `<div class="tree-item service ${state.sel.type === 'settings' ? 'active' : ''}" data-act="sel-settings">
@@ -1456,10 +1465,14 @@ function select(type, id, scope) {
   state.sel = { type, id: id || '' };
   if (scoped) state.sel.scope = scope || 'dc';
   state.tab = 'summary';
-  if (type === 'node') state.expanded[id] = true;
+  if (type === 'node') {
+    state.expanded['nodes:group'] = true;
+    state.expanded[id] = true;
+  }
   if (type === 'vm') {
     const vm = state.vms.find((v) => v.id === id);
     if (vm) {
+      state.expanded['nodes:group'] = true;
       state.expanded[vm.node_id] = true;
       state.expanded['vm:' + vm.id] = true;
     }
@@ -1467,10 +1480,14 @@ function select(type, id, scope) {
   if (type === 'settings') state.tab = 'general';
   if (scoped) {
     state.tab = type;
-    if (scope === 'node' && id) state.expanded[id] = true;
+    if (scope === 'node' && id) {
+      state.expanded['nodes:group'] = true;
+      state.expanded[id] = true;
+    }
     if (scope === 'vm' && id) {
       const vm = state.vms.find((v) => v.id === id);
       if (vm) {
+        state.expanded['nodes:group'] = true;
         state.expanded[vm.node_id] = true;
         state.expanded['vm:' + vm.id] = true;
       }
@@ -2230,6 +2247,12 @@ document.addEventListener('click', async (ev) => {
     case 'sel-node':
       select('node', id);
       break;
+    case 'toggle-nodes': {
+      const open = state.expanded['nodes:group'] !== false;
+      state.expanded['nodes:group'] = !open;
+      renderTree();
+      break;
+    }
     case 'sel-vm':
       select('vm', id);
       break;

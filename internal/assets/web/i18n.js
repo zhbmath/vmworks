@@ -321,6 +321,7 @@ const I18N = {
 
     'tree.title': '服务器视图',
     'tree.dc': '数据中心',
+    'tree.nodes': '节点',
     'tree.storage': '存储',
     'tree.network': '网络',
     'tree.settings': '设置',
@@ -689,6 +690,7 @@ const I18N = {
 
     'tree.title': 'Server view',
     'tree.dc': 'Datacenter',
+    'tree.nodes': 'Nodes',
     'tree.storage': 'Storage',
     'tree.network': 'Network',
     'tree.settings': 'Settings',
