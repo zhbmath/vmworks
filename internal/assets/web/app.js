@@ -1085,6 +1085,17 @@ async function nodeView() {
   if (state.tab === 'storage') return storageView('node', n.id || id);
   if (state.tab === 'network') return networkView('node', n.id || id);
 
+  // 节点 agent 版本：优先节点记录，回落到该节点上报的清单信息
+  const agentVer = n.agent_version || ((state.assets.find((a) => a.node_id === n.id) || {}).agent_version || '');
+  const srvVer = (state.meta && state.meta.version) || '';
+  const agentCell = agentVer
+    ? `<span class="mono">${esc(agentVer)}</span>${
+        srvVer && srvVer !== 'dev' && agentVer !== srvVer
+          ? ` <span class="badge badge-paused">${esc(t('nodes.agent_stale'))}</span>`
+          : ''
+      }`
+    : `<span class="mute">${esc(t('nodes.agent_unknown'))}</span>`;
+
   const kv = [
     [t('nodes.name'), esc(n.name)],
     [t('nodes.status'), nodeStatusBadge({ online: data.online, status: n.status })],
@@ -1094,7 +1105,7 @@ async function nodeView() {
     [t('nodes.cpu'), n.cpu || '—'],
     [t('nodes.memory'), fmtMem(n.mem_mb)],
     [t('nodes.disk'), `${fmtGB(n.disk_free_gb)} / ${fmtGB(n.disk_gb)}`],
-    ['Agent', esc(n.agent_version || '—')],
+    [t('nodes.agent_version'), agentCell],
     ['libvirt', n.libvirt ? esc(n.hypervisor || 'yes') : 'no'],
     [t('nodes.listen_addr'), `<span class="mono">${esc(n.listen_addr || '—')}</span>`],
     [t('nodes.last_seen'), esc(n.last_seen ? fmtDate(n.last_seen) : '—')],
