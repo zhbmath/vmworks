@@ -30,7 +30,7 @@
 | 标准目录 | 节点接入后 agent 自动准备 `/vms` → `/data/vms`、`/iso` → `/data/iso`、`/img` → `/data/img` 三个标准目录，存储页展示各自容量 / 已用 / 剩余与系统盘用量；创建虚机默认把 qcow2 落到 `/vms` |
 | 网络模块 | 数据中心「网络」：libvirt 网络（virbr0 / NAT）与内核网桥（br0 等）探测，并列出挂在每个网桥上的虚拟机；每个网桥标注**用途**（管理网络 BMC / 存储网络 / 计算网络 / 业务网络），按网桥名称自动识别 |
 | 分层存储 / 网络 | 左侧树在数据中心（全部节点汇总）与节点（该节点的存储池 / 网桥 / 接口）两级挂「存储」「网络」；虚机不占用树层级，其磁盘（映射回存储池 / 实际大小）与网卡（含宿主机侧 vnet 接口）在主操作区的「存储」「网络」标签中查看 |
-| Guest Agent | 探测虚机是否已配置 qemu-guest-agent 通道、guest 内是否在运行，并按 Linux / Windows 给出安装与配置流程 |
+| Guest Agent | 探测虚机是否已配置 qemu-guest-agent 通道、guest 内是否在运行，并按 Linux / Windows 给出安装与配置流程；通过 `guest-get-osinfo` 自动获取 guest 的操作系统名称与版本（如 Ubuntu 22.04.3 LTS / Windows 11 Pro），虚机概要直接显示，也可点「探测系统信息」手动刷新 |
 | 一键开 RDP | 桌面版 Linux 虚机可通过 guest-agent 在 guest 内执行 `grdctl`，为用户生成 TLS 证书并开启 GNOME Remote Desktop（空密码、3389），无需 xrdp，直接 mstsc 连接，成功后自动写入虚机 RDP 连接参数 |
 | 远程终端 | 宿主机 Shell 与虚拟机 SSH 终端，都在浏览器内直接打开，流量经 agent 隧道穿透 |
 | 多协议连接 | 为每台虚机生成 **SSH / RDP / VNC / SPICE / RustDesk** 的连接地址与客户端命令，可下载 `.rdp` 文件；VNC 可一键下载 `.vnc` 文件直接调起本地 UltraVNC Viewer |

@@ -131,6 +131,26 @@ func TestBridgePurpose(t *testing.T) {
 	}
 }
 
+// guest-get-osinfo 解析：Ubuntu / Windows 的系统名称与类别。
+func TestParseOSInfo(t *testing.T) {
+	ubuntu := `{"return":{"id":"ubuntu","name":"Ubuntu","pretty-name":"Ubuntu 22.04.3 LTS","version":"22.04.3 LTS (Jammy Jellyfish)","version-id":"22.04","kernel-release":"5.15.0-91-generic"}}`
+	if info, family := parseOSInfo(ubuntu); info != "Ubuntu 22.04.3 LTS" || family != "linux" {
+		t.Errorf("ubuntu 解析异常: %q %q", info, family)
+	}
+	// pretty-name 不含版本号时补 version-id
+	debian := `{"return":{"id":"debian","name":"Debian GNU/Linux","pretty-name":"Debian GNU/Linux","version-id":"12"}}`
+	if info, _ := parseOSInfo(debian); info != "Debian GNU/Linux 12" {
+		t.Errorf("debian 应补版本号: %q", info)
+	}
+	win := `{"return":{"id":"mswindows","name":"Microsoft Windows","pretty-name":"Windows 11 Pro","version":"10.0.22631","version-id":"10.0"}}`
+	if info, family := parseOSInfo(win); info != "Windows 11 Pro" || family != "windows" {
+		t.Errorf("windows 解析异常: %q %q", info, family)
+	}
+	if info, family := parseOSInfo("not json"); info != "" || family != "" {
+		t.Errorf("非法输入应返回空: %q %q", info, family)
+	}
+}
+
 func TestVMCreateValidation(t *testing.T) {
 	// 非法虚机名应在本地被拦截，不会调用 virt-install / qemu-img。
 	resp := createVM(context.Background(), protocol.VMCreateReq{Name: "../etc/passwd"})

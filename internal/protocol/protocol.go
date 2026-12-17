@@ -289,6 +289,9 @@ type QGAResp struct {
 	RDPEnabled bool   `json:"rdp_enabled,omitempty"` // guest 内 GRD RDP 是否已开启
 	RDPUser    string `json:"rdp_user,omitempty"`    // GRD 的登录用户名
 	RDPPort    int    `json:"rdp_port,omitempty"`    // GRD 监听端口（默认 3389）
+	// 以下字段用于「探测 guest 操作系统」场景（guest-get-osinfo）
+	OSInfo   string `json:"os_info,omitempty"`   // 例如 Ubuntu 22.04.3 LTS / Windows 11 Pro
+	OSFamily string `json:"os_family,omitempty"` // linux / windows
 }
 
 // PTYOpen 请求打开一个终端。

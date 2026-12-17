@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"os"
@@ -843,6 +844,52 @@ func qgaStatus(ctx context.Context, name string) protocol.QGAResp {
 	resp.Running = true
 	resp.Output = strings.TrimSpace(out)
 	return resp
+}
+
+// qgaOSInfo 通过 guest-get-osinfo 读取 guest 的操作系统名称与版本（如 Ubuntu 22.04.3 LTS）。
+func qgaOSInfo(ctx context.Context, name string, timeout time.Duration) (string, string) {
+	out, err := runVirsh(ctx, "qemu-agent-command", name, "--timeout", strconv.Itoa(int(timeout.Seconds())), `{"execute":"guest-get-osinfo"}`)
+	if err != nil {
+		return "", ""
+	}
+	return parseOSInfo(out)
+}
+
+// parseOSInfo 解析 guest-get-osinfo 的返回，得到展示用的系统名称与类别（linux / windows）。
+func parseOSInfo(raw string) (string, string) {
+	var rep struct {
+		Return struct {
+			ID         string `json:"id"`
+			Name       string `json:"name"`
+			PrettyName string `json:"pretty-name"`
+			Version    string `json:"version"`
+			VersionID  string `json:"version-id"`
+		} `json:"return"`
+	}
+	if json.Unmarshal([]byte(raw), &rep) != nil {
+		return "", ""
+	}
+	r := rep.Return
+	low := strings.ToLower(strings.TrimSpace(r.ID + " " + r.Name + " " + r.PrettyName))
+	family := "linux"
+	if r.ID == "mswindows" || strings.Contains(low, "windows") {
+		family = "windows"
+	}
+	info := strings.TrimSpace(r.PrettyName)
+	if info == "" {
+		info = strings.TrimSpace(r.Name)
+	}
+	if info == "" {
+		info = strings.TrimSpace(r.ID)
+	}
+	if info == "" {
+		return "", ""
+	}
+	// Linux 发行版的 pretty-name 有时不含版本号，补上 version-id（Windows 的版本号与市场名不一致，不补）
+	if family == "linux" && r.VersionID != "" && !strings.Contains(strings.ToLower(info), strings.ToLower(r.VersionID)) {
+		info += " " + r.VersionID
+	}
+	return info, family
 }
 
 // 常见的 virtio-win ISO 位置。

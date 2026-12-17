@@ -543,6 +543,15 @@ func (s *session) runVMQGA(ctx context.Context, id string, req protocol.QGAReq) 
 		resp = qgaInstall(ctx, req)
 	case "enable-rdp", "rdp":
 		resp = enableGuestRDP(ctx, strings.TrimSpace(req.Name))
+	case "osinfo", "os":
+		name := strings.TrimSpace(req.Name)
+		resp = qgaStatus(ctx, name)
+		if resp.Running {
+			resp.OSInfo, resp.OSFamily = qgaOSInfo(ctx, name, 6*time.Second)
+			if resp.OSInfo == "" {
+				resp.Hint = "guest-get-osinfo 没有返回内容，guest 内的 qemu-guest-agent 可能版本过旧"
+			}
+		}
 	default:
 		resp = qgaStatus(ctx, strings.TrimSpace(req.Name))
 	}

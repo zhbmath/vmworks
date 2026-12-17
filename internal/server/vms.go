@@ -258,7 +258,7 @@ func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
 	}
 	action := strings.ToLower(strings.TrimSpace(req.Action))
 	switch action {
-	case "install", "enable-rdp", "rdp":
+	case "install", "enable-rdp", "rdp", "osinfo", "os":
 	default:
 		action = "status"
 	}
@@ -273,6 +273,8 @@ func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
 		timeout = 620 * time.Second
 	case "enable-rdp", "rdp":
 		timeout = 260 * time.Second
+	case "osinfo", "os":
+		timeout = 20 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout+10*time.Second)
 	defer cancel()
@@ -315,6 +317,14 @@ func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
 			s.st.AddEvent("info", "vm.rdp", node.ID, vm.ID,
 				fmt.Sprintf("%s 为 %s 开启 GNOME 远程桌面（%s:%d，用户 %s）",
 					s.clientName(r), vm.Name, host, port, resp.RDPUser))
+		}
+	}
+	// 探测到 guest 的操作系统后写回虚机的 OS 字段，概要里直接可见
+	if (action == "osinfo" || action == "os") && resp.OSInfo != "" {
+		osName := resp.OSInfo
+		if _, err := s.st.UpdateVMConn(vm.ID, store.VMConnPatch{OS: &osName}); err == nil {
+			s.st.AddEvent("info", "vm.os", node.ID, vm.ID,
+				fmt.Sprintf("%s 为 %s 探测到系统：%s", s.clientName(r), vm.Name, resp.OSInfo))
 		}
 	}
 	writeOK(w, resp)

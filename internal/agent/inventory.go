@@ -160,6 +160,12 @@ func vmDetail(ctx context.Context, name string) protocol.VM {
 		v.QGA = d.hasQGA()
 		v.VNCPort = vncPortFromXML(d)
 	}
+	// qga 已在 guest 内运行时，顺带探测一次操作系统名称与版本
+	if v.QGA && strings.HasPrefix(strings.ToLower(v.State), "running") {
+		if info, _ := qgaOSInfo(ctx, name, 3*time.Second); info != "" {
+			v.OS = info
+		}
+	}
 	if v.VNCPort <= 0 {
 		v.VNCPort = vmVNCPort(ctx, name)
 	}

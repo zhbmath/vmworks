@@ -8,6 +8,18 @@
 
 ---
 
+## v0.7.9 (2026-12-17)
+
+**新增：自动获取 guest 操作系统**
+- agent 通过 qemu-guest-agent 的 `guest-get-osinfo` 读取 guest 系统名称与版本
+  （如 `Ubuntu 22.04.3 LTS`、`Windows 11 Pro`），随清单上报；服务端仅在虚机 OS 为空时写入，
+  不覆盖用户手工填写的值。
+- 虚机概要的 OS 行：未探测时提示可通过 guest agent 获取，并提供「探测系统信息」按钮
+  （qga 面板内也加了同一按钮），探测成功后自动刷新。
+- 新增 qga 动作 `osinfo`，协议 `QGAResp` 增加 `os_info` / `os_family` 字段。
+
+---
+
 ## v0.7.8 (2026-12-17)
 
 **调整**

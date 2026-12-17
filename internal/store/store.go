@@ -589,7 +589,8 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 				ip=CASE WHEN excluded.ip<>'' THEN excluded.ip ELSE vms.ip END,
 				-- VNC 端口：agent 只在用户未手工指定时填充
 				vnc_port=CASE WHEN vms.vnc_port=0 THEN excluded.vnc_port ELSE vms.vnc_port END,
-				os=CASE WHEN excluded.os<>'' THEN excluded.os ELSE vms.os END,
+				-- OS：仅在用户未填写时用 agent 探测到（qga osinfo）的值，避免覆盖手工配置
+				os=CASE WHEN vms.os='' THEN excluded.os ELSE vms.os END,
 				autostart=excluded.autostart, qga=excluded.qga, disks=excluded.disks,
 				updated_at=excluded.updated_at`,
 			id, nodeID, v.Name, v.UUID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS,

@@ -1274,19 +1274,28 @@ async function vmView() {
       }</div></div>`;
   }
 
+  const online = data.node_online !== false;
+  // OS 行：qga 可用时提供「探测系统信息」，通过 guest-get-osinfo 取发行版与版本
+  const osCell = vm.os
+    ? `<span>${esc(vm.os)}</span>`
+    : `<span class="mute small">${esc(t('vms.os_unknown'))}</span>`;
+  const osDetect =
+    vm.qga && online
+      ? ` <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="osinfo" title="${esc(t('vms.os_detect_hint'))}" style="height:20px;padding:0 8px;font-size:11px">${esc(t('vms.os_detect'))}</button>`
+      : '';
+
   const rows = [
     [t('vms.state'), vmStateBadge(vm.state)],
     [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span> ${data.node_online === false ? `<span class="badge badge-offline">${esc(t('status.offline'))}</span>` : ''}`],
     [t('vms.vcpus'), vm.vcpus || '—'],
     [t('vms.memory'), fmtMem(vm.memory_mb)],
     [t('vms.ip'), `<span class="mono">${esc(vm.ip || '—')}</span>`],
-    ['OS', esc(vm.os || '—')],
+    ['OS', osCell + osDetect],
     ['UUID', `<span class="mono small">${esc(vm.uuid || '—')}</span>`],
     ['VNC', vm.vnc_port ? `<span class="mono">127.0.0.1:${vm.vnc_port}</span>` : '—'],
     [t('vms.autostart'), vm.autostart ? 'yes' : 'no'],
     [t('vms.qga'), qgaBadge(vm.qga)],
   ];
-  const online = data.node_online !== false;
   return `
     <div class="pane">
       <div class="panel">
@@ -1317,6 +1326,7 @@ async function vmView() {
           </div>
           <div class="row tight mt8">
             <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="enable-rdp" ${online ? '' : 'disabled'}>${esc(t('qga.rdp'))}</button>
+            <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="osinfo" ${online ? '' : 'disabled'}>${esc(t('vms.os_detect'))}</button>
           </div>
           <p class="hint">${esc(t('qga.rdp_hint'))}</p>
           <pre class="code hidden mt8" id="qga-out" style="max-height:200px;overflow:auto"></pre>
@@ -1804,6 +1814,23 @@ async function vmQGA(id, action, osType) {
         } catch (e) {}
         render();
       }, 800);
+      return;
+    }
+    if (action === 'osinfo') {
+      const lines = [];
+      if (res.os_info) lines.push(res.os_info);
+      if (res.os_family) lines.push('family: ' + res.os_family);
+      if (res.hint) lines.push('', res.hint);
+      if (box) box.textContent = lines.join('\n') || '—';
+      toast(res.os_info ? t('vms.os_detected') + ': ' + res.os_info : res.hint || t('vms.os_detect_fail'), !res.os_info);
+      if (res.os_info) {
+        setTimeout(async () => {
+          try {
+            await loadAll();
+          } catch (e) {}
+          render();
+        }, 600);
+      }
       return;
     }
     const lines = [
