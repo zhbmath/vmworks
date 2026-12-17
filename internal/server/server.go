@@ -133,6 +133,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/vms/{id}/qga", s.requireAuth(s.handleVMQGA))
 	s.mux.HandleFunc("GET /api/vms/{id}/connection", s.requireAuth(s.handleVMConnection))
 	s.mux.HandleFunc("GET /api/vms/{id}/remote.rdp", s.requireAuth(s.handleVMRDPFile))
+	s.mux.HandleFunc("GET /api/vms/{id}/remote.vnc", s.requireAuth(s.handleVMVNCFile))
 	s.mux.HandleFunc("GET /api/vms/{id}/terminal", s.requireAuth(s.handleVMTerminal))
 	s.mux.HandleFunc("GET /api/vms/{id}/tunnel", s.requireAuth(s.handleVMTunnel))
 

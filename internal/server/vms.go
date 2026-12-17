@@ -414,6 +414,7 @@ func buildProtocols(vm *store.VM) []protoView {
 	if vncHost != "" {
 		vnc.URI = fmt.Sprintf("vnc://%s:%d", vncHost, vncPort)
 		vnc.Command = fmt.Sprintf("vncviewer %s:%d", vncHost, vncPort)
+		vnc.Link = "/api/vms/" + vm.ID + "/remote.vnc"
 		vnc.PasswordSet = vm.VNCPass != ""
 		if vm.VNCPass != "" {
 			vnc.Note = "连接时输入已保存的 VNC 密码"
@@ -522,6 +523,30 @@ func (s *Server) handleVMRDPFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/rdp; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	_, _ = w.Write([]byte(body))
+}
+
+// handleVMVNCFile 下发 UltraVNC Viewer 可直接打开的 .vnc 连接文件。
+func (s *Server) handleVMVNCFile(w http.ResponseWriter, r *http.Request) {
+	vm, _, err := s.loadVM(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "虚拟机不存在")
+		return
+	}
+	host := hostOr(vm.VNCHost, vm.IP)
+	if host == "" {
+		writeErr(w, http.StatusBadRequest, "尚未获取到虚机 IP")
+		return
+	}
+	port := normalizeVNCPort(vm.VNCPort)
+	filename := strings.NewReplacer(" ", "_", "/", "_", "\\", "_").Replace(vm.Name) + ".vnc"
+	w.Header().Set("Content-Type", "application/x-vnc; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	_, _ = w.Write([]byte(vncFileContent(host, port)))
+}
+
+// vncFileContent 生成 UltraVNC Viewer 的连接文件（.vnc）内容。
+func vncFileContent(host string, port int) string {
+	return fmt.Sprintf("[Connection]\r\nhost=%s\r\nport=%d\r\n", host, port)
 }
 
 // rdpFileContent 生成 .rdp 连接文件内容（含分辨率 / 全屏设置）。

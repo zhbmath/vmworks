@@ -33,7 +33,7 @@
 | Guest Agent | 探测虚机是否已配置 qemu-guest-agent 通道、guest 内是否在运行，并按 Linux / Windows 给出安装与配置流程 |
 | 一键开 RDP | 桌面版 Linux 虚机可通过 guest-agent 在 guest 内执行 `grdctl`，为用户生成 TLS 证书并开启 GNOME Remote Desktop（空密码、3389），无需 xrdp，直接 mstsc 连接，成功后自动写入虚机 RDP 连接参数 |
 | 远程终端 | 宿主机 Shell 与虚拟机 SSH 终端，都在浏览器内直接打开，流量经 agent 隧道穿透 |
-| 多协议连接 | 为每台虚机生成 **SSH / RDP / VNC / SPICE / RustDesk** 的连接地址与客户端命令，可下载 `.rdp` 文件 |
+| 多协议连接 | 为每台虚机生成 **SSH / RDP / VNC / SPICE / RustDesk** 的连接地址与客户端命令，可下载 `.rdp` 文件；VNC 可一键下载 `.vnc` 文件直接调起本地 UltraVNC Viewer |
 | 中英文界面 | 控制台一键切换中文 / English |
 | PVE 风格布局 | 左侧服务器树（数据中心 → 节点 → 虚拟机）+ 中间标签页工作区 + 底部任务 / 集群日志面板 |
 | 环境自检 | `--install` / 安装脚本自动检查 IOMMU、VFIO、qemu/libvirt、内核参数；`host-prepare` 一键补齐 |
@@ -286,6 +286,7 @@ vmworks-agent prepare --apply --reboot                     # 一键配置并重�
 | POST | `/api/vms/{id}/action` | `start` / `shutdown` / `reboot` / `destroy` / `suspend` / `resume` |
 | GET | `/api/vms/{id}/connection` | 各协议连接方式 |
 | GET | `/api/vms/{id}/remote.rdp` | 下载 `.rdp` 文件 |
+| GET | `/api/vms/{id}/remote.vnc` | 下载 UltraVNC Viewer 可直开的 `.vnc` 连接文件 |
 | GET | `/api/vms/{id}/terminal` | WebSocket：虚机 SSH 终端 |
 | GET | `/api/vms/{id}/tunnel` | WebSocket ↔ TCP 隧道 |
 | POST | `/mcp` | 只读 MCP（JSON-RPC，默认关闭） |

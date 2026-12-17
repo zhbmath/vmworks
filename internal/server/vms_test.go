@@ -25,6 +25,9 @@ func TestBuildProtocolsManualOverride(t *testing.T) {
 	if v := got["vnc"]; !v.Enabled || v.Host != "10.0.0.5" || v.Port != 5901 || !v.PasswordSet {
 		t.Fatalf("vnc 未按手工参数生成: %+v", v)
 	}
+	if v := got["vnc"]; v.Link != "/api/vms/vm1/remote.vnc" {
+		t.Fatalf("vnc 应带上 .vnc 下载链接: %+v", v)
+	}
 	if v := got["ssh"]; v.Host != "10.0.0.6" || v.Port != 2222 || v.User != "ubuntu" {
 		t.Fatalf("ssh 未按手工参数生成: %+v", v)
 	}
@@ -77,5 +80,15 @@ func TestRDPFileContent(t *testing.T) {
 	}
 	if strings.Contains(full, "username:s:") {
 		t.Error("用户名为空时不应写入 username")
+	}
+}
+
+// .vnc 文件必须是 UltraVNC 能识别的 [Connection] host/port 形式。
+func TestVNCFileContent(t *testing.T) {
+	body := vncFileContent("192.168.56.115", 5901)
+	for _, want := range []string{"[Connection]", "host=192.168.56.115", "port=5901"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("缺少 %q\n%s", want, body)
+		}
 	}
 }

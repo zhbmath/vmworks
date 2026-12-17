@@ -8,6 +8,15 @@
 
 ---
 
+## v0.7.2 (2026-12-17)
+
+**新增**
+- VNC 连接卡片增加「UltraVNC 连接」按钮：下载 `.vnc` 连接文件（`[Connection] host/port`），
+  与 `vncviewer.exe` 关联后双击即用本地 UltraVNC Viewer 连接，无需手抄地址端口。
+- 新增接口 `GET /api/vms/{id}/remote.vnc`（含 VNC 密码提示与 `vncviewer` 命令）。
+
+---
+
 ## v0.7.1 (2026-12-17)
 
 **改进**

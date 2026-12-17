@@ -35,7 +35,7 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
 | Guest agent | Detects the qemu-guest-agent channel and whether the agent runs in the guest, with per-OS (Linux / Windows) install & configure flows |
 | One-click RDP | For desktop Linux guests the agent runs `grdctl` inside the guest via the guest agent, creates a TLS cert and enables GNOME Remote Desktop (empty password, port 3389) — no xrdp, connect with mstsc; the VM's RDP settings are filled in automatically |
 | Web terminals | Host shell and VM SSH terminal, both in the browser, tunnelled through the agent |
-| Protocols | Per-VM **SSH / RDP / VNC / SPICE / RustDesk** connection URIs, client commands and `.rdp` download |
+| Protocols | Per-VM **SSH / RDP / VNC / SPICE / RustDesk** connection URIs, client commands, `.rdp` download and a `.vnc` file for the local UltraVNC Viewer |
 | i18n | Chinese / English switch in the console |
 | PVE-style layout | Server tree (datacenter → node → VM), tabbed work area, docked task / cluster-log panel |
 | Host self-check | `--install` / installer scripts check IOMMU, VFIO, qemu/libvirt and kernel args; `host-prepare` fixes them |
@@ -241,6 +241,7 @@ vmworks-agent prepare --apply --reboot                     # fix and reboot
 | POST | `/api/vms/{id}/action` | `start` / `shutdown` / `reboot` / `destroy` / `suspend` / `resume` |
 | GET | `/api/vms/{id}/connection` | Protocol connection info |
 | GET | `/api/vms/{id}/remote.rdp` | Download `.rdp` |
+| GET | `/api/vms/{id}/remote.vnc` | Download a `.vnc` file that UltraVNC Viewer opens directly |
 | GET | `/api/vms/{id}/terminal` | WS: VM SSH terminal |
 | GET | `/api/vms/{id}/tunnel` | WS ↔ TCP tunnel |
 | POST | `/mcp` | Read-only MCP (JSON-RPC, disabled by default) |

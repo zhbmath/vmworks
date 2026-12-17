@@ -1337,8 +1337,10 @@ function protocolCards(vm, protos) {
           ${p.name === 'ssh' && p.enabled ? `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}">${esc(t('conn.web_terminal'))}</button>` : ''}
           ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${esc(vm.id)}/remote.rdp?w=1920&h=1080">${esc(t('conn.rdp_file'))} 1920×1080</a>` : ''}
           ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${esc(vm.id)}/remote.rdp?full=1">${esc(t('conn.rdp_fullscreen'))}</a>` : ''}
+          ${p.name === 'vnc' && p.enabled ? `<a class="btn btn-sm" href="${esc(p.link || '/api/vms/' + vm.id + '/remote.vnc')}">${esc(t('conn.vnc_file'))}</a>` : ''}
         </div>
         ${p.command && p.enabled ? `<div class="muted small mt8 mono">${esc(p.command)}</div>` : ''}
+        ${p.name === 'vnc' && p.enabled ? `<div class="muted small mt8">${esc(t('conn.vnc_hint'))}</div>` : ''}
         ${p.note ? `<div class="muted small mt8">${esc(p.note)}</div>` : ''}
       </div>`;
     })
