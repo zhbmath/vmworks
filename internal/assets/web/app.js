@@ -352,16 +352,11 @@ function renderTree() {
       vms.forEach((v) => {
         const running = String(v.state || '').toLowerCase() === 'running';
         const vactive = state.sel.type === 'vm' && state.sel.id === v.id;
-        const vopen = !!state.expanded['vm:' + v.id];
         html += `
           <div class="tree-item vm ${vactive ? 'active' : ''}" style="padding-left:58px" data-act="sel-vm" data-id="${esc(v.id)}">
-            <span class="tree-caret ${vopen ? 'open' : ''}" data-act="toggle-vm" data-id="${esc(v.id)}">${ICON.caret}</span>
             ${ICON.vm}<span class="label">${esc(v.name)}</span>
             <span class="dot-state ${running ? 'run' : 'stop'}"></span>
           </div>`;
-        if (vopen) {
-          html += treeScopeRow('storage', 'vm', v.id, 76) + treeScopeRow('network', 'vm', v.id, 76);
-        }
       });
       if (!vms.length) html += `<div class="tree-empty" style="padding:4px 12px 6px 58px">${esc(t('ui.no_vms'))}</div>`;
     }
@@ -378,7 +373,7 @@ function renderTree() {
   el.innerHTML = html;
 }
 
-// treeScopeRow 渲染某一层级下的「存储 / 网络」子项（dc / node / vm 三种范围）。
+// treeScopeRow 渲染某一层级下的「存储 / 网络」子项（数据中心 / 节点两种范围）。
 function treeScopeRow(type, scope, id, pad) {
   const sel = state.sel.type === type && (state.sel.scope || 'dc') === scope && String(state.sel.id || '') === String(id || '');
   const icon = type === 'storage' ? ICON.pool : ICON.net;
@@ -391,11 +386,8 @@ function treeScopeRow(type, scope, id, pad) {
 }
 
 // scopeCount 返回某层级下存储 / 网络的数量：dc=全部节点汇总，node=该节点，vm=该虚机磁盘 / 网卡。
+// scopeCount 返回该层级下存储 / 网络的数量：dc=全部节点汇总，node=该节点。
 function scopeCount(type, scope, id) {
-  if (scope === 'vm') {
-    const vm = state.vms.find((v) => v.id === id) || {};
-    return type === 'storage' ? (vm.disks || []).length : (vm.networks || []).length;
-  }
   const groups = scope === 'node' ? state.assets.filter((a) => a.node_id === id) : state.assets;
   const kind = type === 'storage' ? 'pools' : 'bridges';
   return groups.reduce((n, a) => n + ((a[kind] || []).length), 0);
@@ -1476,7 +1468,6 @@ function select(type, id, scope) {
     if (vm) {
       state.expanded['nodes:group'] = true;
       state.expanded[vm.node_id] = true;
-      state.expanded['vm:' + vm.id] = true;
     }
   }
   if (type === 'settings') state.tab = 'general';
@@ -1491,7 +1482,6 @@ function select(type, id, scope) {
       if (vm) {
         state.expanded['nodes:group'] = true;
         state.expanded[vm.node_id] = true;
-        state.expanded['vm:' + vm.id] = true;
       }
     }
   }
@@ -2303,11 +2293,6 @@ document.addEventListener('click', async (ev) => {
     case 'toggle-node':
       ev.stopPropagation();
       toggleNode(id);
-      break;
-    case 'toggle-vm':
-      ev.stopPropagation();
-      state.expanded['vm:' + id] = !state.expanded['vm:' + id];
-      renderTree();
       break;
     case 'tab':
       setTab(target.dataset.tab);
