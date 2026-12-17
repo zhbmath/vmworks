@@ -160,10 +160,28 @@ type networkXML struct {
 	} `xml:"ip"`
 }
 
-// collectBridges 采集宿主机网桥：libvirt 网络 + 内核网桥，并标注挂在其上的虚机。
-func collectBridges(ctx context.Context, vms []protocol.VM) []protocol.Bridge {
+// collectBridges 采集宿主机网桥：libvirt 网络 + 内核网桥，并标注成员接口与挂载的虚机。
+func collectBridges(ctx context.Context, vms []protocol.VM, ifaces []protocol.Iface) []protocol.Bridge {
 	out := make([]protocol.Bridge, 0, 8)
 	seen := make(map[string]bool, 8)
+
+	// 网桥成员接口：优先 sysfs 的 master 关系，缺失时退回 brctl show。
+	var brctlMap map[string][]string
+	portsOf := func(dev string) []string {
+		var ps []string
+		for _, it := range ifaces {
+			if dev != "" && it.Master == dev {
+				ps = append(ps, it.Name)
+			}
+		}
+		if len(ps) == 0 && dev != "" {
+			if brctlMap == nil {
+				brctlMap = brctlPorts(ctx)
+			}
+			ps = brctlMap[dev]
+		}
+		return ps
+	}
 
 	if names, err := runVirsh(ctx, "net-list", "--all", "--name"); err == nil {
 		for _, line := range strings.Split(names, "\n") {
@@ -197,14 +215,32 @@ func collectBridges(ctx context.Context, vms []protocol.VM) []protocol.Bridge {
 			if b.Device != "" {
 				b.Addresses = bridgeAddresses(ctx, b.Device)
 			}
+			b.Ports = portsOf(b.Device)
 			seen[b.Name] = true
 			seen[b.Device] = true
 			out = append(out, b)
 		}
 	}
 
-	// 宿主机上手工创建的内核网桥（如 br0 / br-ex）。
-	if hasBinary("ip") {
+	// 宿主机上手工创建的内核网桥（如 br0 / br-ex）：来自接口清单。
+	for _, it := range ifaces {
+		if it.Kind != "bridge" || seen[it.Name] {
+			continue
+		}
+		seen[it.Name] = true
+		out = append(out, protocol.Bridge{
+			Name:      it.Name,
+			Device:    it.Name,
+			Type:      "bridge",
+			Mode:      "bridge",
+			Active:    it.State == "UP",
+			Addresses: it.Addrs,
+			Ports:     portsOf(it.Name),
+		})
+	}
+
+	// sysfs 不可用时退回 ip link 探测网桥设备。
+	if len(out) == 0 && hasBinary("ip") {
 		octx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		out2, err := exec.CommandContext(octx, "ip", "-o", "link", "show", "type", "bridge").Output()
 		cancel()
@@ -215,6 +251,9 @@ func collectBridges(ctx context.Context, vms []protocol.VM) []protocol.Bridge {
 					continue
 				}
 				dev := strings.TrimSuffix(fields[1], ":")
+				if i := strings.IndexByte(dev, '@'); i > 0 {
+					dev = dev[:i]
+				}
 				if dev == "" || seen[dev] {
 					continue
 				}
@@ -225,20 +264,36 @@ func collectBridges(ctx context.Context, vms []protocol.VM) []protocol.Bridge {
 					Type:      "bridge",
 					Mode:      "bridge",
 					Active:    strings.Contains(line, "UP"),
-					STP:       false,
 					Addresses: bridgeAddresses(ctx, dev),
+					Ports:     portsOf(dev),
 				})
 			}
 		}
 	}
 
-	// 标注每台虚机挂载的网桥。
+	// 标注每台虚机挂载的网桥：成员接口对应的 vnetX 优先，其次看虚机 XML 里的网络名。
+	portOwner := make(map[string]string, len(ifaces))
+	for _, it := range ifaces {
+		if it.VM != "" {
+			portOwner[it.Name] = it.VM
+		}
+	}
 	for i := range out {
+		names := make(map[string]bool, 4)
 		var attached []string
+		add := func(name string) {
+			if name != "" && !names[name] {
+				names[name] = true
+				attached = append(attached, name)
+			}
+		}
+		for _, p := range out[i].Ports {
+			add(portOwner[p])
+		}
 		for _, vm := range vms {
 			for _, n := range vm.Networks {
 				if n == out[i].Name || n == out[i].Device {
-					attached = append(attached, vm.Name)
+					add(vm.Name)
 					break
 				}
 			}

@@ -67,19 +67,21 @@ func collectHeartbeat() protocol.Heartbeat {
 func collectInventory(ctx context.Context, version string) protocol.Inventory {
 	host := collectHost(version)
 	inv := protocol.Inventory{TS: time.Now().Unix(), Host: host}
-	if !host.Libvirt {
+	if host.Libvirt {
+		vms, err := listVMs(ctx)
+		if err != nil {
+			inv.Hypervisor = "error"
+			inv.Error = err.Error()
+		} else {
+			inv.Hypervisor = "libvirt"
+			inv.VMs = vms
+		}
+	} else {
 		inv.Hypervisor = "none"
-		return inv
 	}
-	vms, err := listVMs(ctx)
-	if err != nil {
-		inv.Hypervisor = "error"
-		inv.Error = err.Error()
-		return inv
-	}
-	inv.Hypervisor = "libvirt"
-	inv.VMs = vms
-	inv.Bridges = collectBridges(ctx, vms)
+	// 网络与存储即使在 libvirt 不可用时也照常探测（纯内核网桥 / 本地目录 / LVM / NFS）
+	inv.Ifaces = collectIfaces(ctx, vmNetOwner(ctx, inv.VMs))
+	inv.Bridges = collectBridges(ctx, inv.VMs, inv.Ifaces)
 	inv.Pools = collectPools(ctx)
 	return inv
 }

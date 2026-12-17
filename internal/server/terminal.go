@@ -227,7 +227,7 @@ func (s *Server) handleVMTerminal(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "节点离线，无法连接虚拟机")
 		return
 	}
-	if strings.TrimSpace(vm.IP) == "" {
+	if strings.TrimSpace(vm.IP) == "" && strings.TrimSpace(vm.SSHHost) == "" {
 		writeErr(w, http.StatusBadRequest, "尚未获取到虚机 IP，请在连接设置中填写")
 		return
 	}
@@ -238,7 +238,7 @@ func (s *Server) handleVMTerminal(w http.ResponseWriter, r *http.Request) {
 	defer ws.Close()
 	out := &wsWriter{ws: ws}
 
-	// 等待浏览器提交认证信息
+	// 等待浏览器提交认证信息（可留空，留空时使用「连接设置」里保存的账号密码）
 	_ = ws.SetReadDeadline(time.Now().Add(45 * time.Second))
 	init := sshInit{Cols: 100, Rows: 30}
 	got := false
@@ -269,12 +269,34 @@ func (s *Server) handleVMTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = ws.SetReadDeadline(time.Time{})
 
+	// 未提交的字段回落到「连接设置」中保存的 SSH 参数
+	user := strings.TrimSpace(init.Username)
+	if user == "" {
+		user = strings.TrimSpace(vm.SSHUser)
+	}
+	password := init.Password
+	if password == "" {
+		password = vm.SSHPass
+	}
+	host := strings.TrimSpace(vm.SSHHost)
+	if host == "" {
+		host = vm.IP
+	}
+	if strings.TrimSpace(vm.IP) == "" && host == "" {
+		out.Error("尚未获取到虚机 IP，请在「设置 → 连接设置」里填写地址")
+		return
+	}
+	if user == "" || (password == "" && strings.TrimSpace(init.PrivateKey) == "") {
+		out.Error("缺少 SSH 账号或密码，请在「设置 → 连接设置」里填写并保存（或在此处临时输入）")
+		return
+	}
+
 	port := portOr(vm.SSHPort, 22)
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
-	client, err := sshDial(ctx, agentConn, vm.IP, port, init.Username, init.Password, init.PrivateKey)
+	client, err := sshDial(ctx, agentConn, host, port, user, password, init.PrivateKey)
 	if err != nil {
-		out.Error(fmt.Sprintf("连接 %s:%d 失败: %v", vm.IP, port, err))
+		out.Error(fmt.Sprintf("连接 %s:%d 失败: %v", host, port, err))
 		return
 	}
 	defer client.Close()

@@ -125,6 +125,18 @@ type VM struct {
 	QGA       bool     `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
 }
 
+// Iface 是宿主机上的一个网络接口（网桥、物理网卡、vlan、vnet 等）。
+type Iface struct {
+	Name   string   `json:"name"`
+	Kind   string   `json:"kind"`  // bridge / physical / vlan / veth / tun / vnet / loopback / other
+	State  string   `json:"state"` // UP / DOWN / UNKNOWN
+	MAC    string   `json:"mac,omitempty"`
+	MTU    int      `json:"mtu,omitempty"`
+	Master string   `json:"master,omitempty"` // 所属网桥设备名
+	Addrs  []string `json:"addrs,omitempty"`
+	VM     string   `json:"vm,omitempty"` // vnetX 对应的虚拟机
+}
+
 // Bridge 是宿主机上的网桥（libvirt 网络或纯内核网桥）。
 type Bridge struct {
 	Name      string   `json:"name"`           // 展示名：libvirt 网络名或网桥名
@@ -137,6 +149,7 @@ type Bridge struct {
 	Subnet    string   `json:"subnet,omitempty"` // 例如 192.168.122.1/24
 	DHCP      string   `json:"dhcp,omitempty"`   // 例如 192.168.122.2-192.168.122.254
 	VMs       []string `json:"vms,omitempty"`    // 挂在该网桥 / 网络上的虚拟机
+	Ports     []string `json:"ports,omitempty"`  // 成员接口（物理网卡 / vnetX）
 	Addresses []string `json:"addresses,omitempty"`
 }
 
@@ -172,6 +185,7 @@ type Inventory struct {
 	VMs        []VM     `json:"vms"`
 	Bridges    []Bridge `json:"bridges,omitempty"`
 	Pools      []Pool   `json:"pools,omitempty"`
+	Ifaces     []Iface  `json:"ifaces,omitempty"`
 	Error      string   `json:"error,omitempty"`
 }
 

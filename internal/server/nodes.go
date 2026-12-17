@@ -122,6 +122,7 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 		"events":  filtered,
 		"bridges": assets.Bridges,
 		"pools":   assets.Pools,
+		"ifaces":  assets.Ifaces,
 	})
 }
 

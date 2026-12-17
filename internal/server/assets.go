@@ -11,9 +11,11 @@ type nodeAssetsView struct {
 	NodeID   string            `json:"node_id"`
 	NodeName string            `json:"node_name"`
 	Online   bool              `json:"online"`
+	AgentVer string            `json:"agent_version,omitempty"`
 	TS       int64             `json:"ts"`
 	Bridges  []protocol.Bridge `json:"bridges"`
 	Pools    []protocol.Pool   `json:"pools"`
+	Ifaces   []protocol.Iface  `json:"ifaces"`
 }
 
 // assetsViews 汇总所有节点上报的网络与存储清单。
@@ -32,9 +34,11 @@ func (s *Server) assetsViews() ([]*nodeAssetsView, error) {
 			NodeID:   n.ID,
 			NodeName: n.Name,
 			Online:   s.h.Online(n.ID),
+			AgentVer: n.AgentVersion,
 			TS:       a.TS,
 			Bridges:  a.Bridges,
 			Pools:    a.Pools,
+			Ifaces:   a.Ifaces,
 		})
 	}
 	return out, nil

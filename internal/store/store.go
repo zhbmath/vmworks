@@ -108,7 +108,8 @@ CREATE TABLE IF NOT EXISTS node_assets (
 	node_id  TEXT PRIMARY KEY,
 	ts       INTEGER NOT NULL,
 	bridges  TEXT NOT NULL DEFAULT '[]',
-	pools    TEXT NOT NULL DEFAULT '[]'
+	pools    TEXT NOT NULL DEFAULT '[]',
+	ifaces   TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -773,15 +774,19 @@ type NodeAssets struct {
 	TS      int64             `json:"ts"`
 	Bridges []protocol.Bridge `json:"bridges"`
 	Pools   []protocol.Pool   `json:"pools"`
+	Ifaces  []protocol.Iface  `json:"ifaces"`
 }
 
 // SetNodeAssets 保存节点上报的网桥与存储清单。
-func (s *Store) SetNodeAssets(nodeID string, bridges []protocol.Bridge, pools []protocol.Pool) error {
+func (s *Store) SetNodeAssets(nodeID string, bridges []protocol.Bridge, pools []protocol.Pool, ifaces []protocol.Iface) error {
 	if bridges == nil {
 		bridges = []protocol.Bridge{}
 	}
 	if pools == nil {
 		pools = []protocol.Pool{}
+	}
+	if ifaces == nil {
+		ifaces = []protocol.Iface{}
 	}
 	bj, err := json.Marshal(bridges)
 	if err != nil {
@@ -791,18 +796,23 @@ func (s *Store) SetNodeAssets(nodeID string, bridges []protocol.Bridge, pools []
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO node_assets(node_id,ts,bridges,pools) VALUES(?,?,?,?)
-		ON CONFLICT(node_id) DO UPDATE SET ts=excluded.ts,bridges=excluded.bridges,pools=excluded.pools`,
-		nodeID, now(), string(bj), string(pj))
+	ij, err := json.Marshal(ifaces)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO node_assets(node_id,ts,bridges,pools,ifaces) VALUES(?,?,?,?,?)
+		ON CONFLICT(node_id) DO UPDATE SET ts=excluded.ts,bridges=excluded.bridges,
+			pools=excluded.pools,ifaces=excluded.ifaces`,
+		nodeID, now(), string(bj), string(pj), string(ij))
 	return err
 }
 
 // NodeAssets 返回节点最近上报的网桥与存储清单。
 func (s *Store) NodeAssets(nodeID string) (*NodeAssets, error) {
-	a := &NodeAssets{NodeID: nodeID, Bridges: []protocol.Bridge{}, Pools: []protocol.Pool{}}
-	var bridges, pools string
-	err := s.db.QueryRow(`SELECT ts,bridges,pools FROM node_assets WHERE node_id=?`, nodeID).
-		Scan(&a.TS, &bridges, &pools)
+	a := &NodeAssets{NodeID: nodeID, Bridges: []protocol.Bridge{}, Pools: []protocol.Pool{}, Ifaces: []protocol.Iface{}}
+	var bridges, pools, ifaces string
+	err := s.db.QueryRow(`SELECT ts,bridges,pools,ifaces FROM node_assets WHERE node_id=?`, nodeID).
+		Scan(&a.TS, &bridges, &pools, &ifaces)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, nil
 	}
@@ -811,11 +821,15 @@ func (s *Store) NodeAssets(nodeID string) (*NodeAssets, error) {
 	}
 	_ = json.Unmarshal([]byte(bridges), &a.Bridges)
 	_ = json.Unmarshal([]byte(pools), &a.Pools)
+	_ = json.Unmarshal([]byte(ifaces), &a.Ifaces)
 	if a.Bridges == nil {
 		a.Bridges = []protocol.Bridge{}
 	}
 	if a.Pools == nil {
 		a.Pools = []protocol.Pool{}
+	}
+	if a.Ifaces == nil {
+		a.Ifaces = []protocol.Iface{}
 	}
 	return a, nil
 }

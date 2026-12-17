@@ -419,7 +419,7 @@ function toolbarHTML() {
     const vm = state.vms.find((x) => x.id === id) || {};
     const running = String(vm.state || '').toLowerCase() === 'running';
     const online = vm.node_online !== false;
-    return `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(id)}" ${vm.ip ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+    return `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(id)}" ${vm.ip || vm.ssh_host ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
       <button class="btn btn-sm" data-act="vm-connect" data-id="${esc(id)}">${esc(t('vms.connect'))}</button>
       <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="${running ? 'shutdown' : 'start'}" ${online ? '' : 'disabled'}>${esc(running ? t('vms.shutdown') : t('vms.start'))}</button>
       <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="reboot" ${online && running ? '' : 'disabled'}>${esc(t('vms.reboot'))}</button>
@@ -621,9 +621,11 @@ function storageView() {
       return `<div class="panel" style="margin-bottom:12px">
         <div class="panel-head">${esc(g.node_name)}
           ${g.online ? '' : `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`}
+          ${g.agent_version ? `<span class="badge badge-online">agent ${esc(g.agent_version)}</span>` : ''}
           <div class="spacer"></div>
           <span class="small mute">${esc(t('assets.updated'))} ${esc(g.ts ? fmtAgo(g.ts) : '—')}</span>
         </div>
+        ${assetsStaleHint(g)}
         ${
           pools.length
             ? `<div class="table-wrap"><table class="table"><thead><tr>
@@ -646,9 +648,11 @@ function networkView() {
   const panels = groups
     .map((g) => {
       const bridges = g.bridges || [];
-      const rows = bridges
+      const ifaces = g.ifaces || [];
+      const bridgeRows = bridges
         .map((b) => {
           const vms = b.vms || [];
+          const ports = b.ports || [];
           const vmLinks = vms.length
             ? vms
                 .map(
@@ -666,30 +670,88 @@ function networkView() {
               ${b.autostart ? `<span class="badge badge-online">${esc(t('vms.autostart'))}</span>` : ''}</td>
             <td class="mono small">${esc((b.addresses || []).join(', ') || b.subnet || '—')}</td>
             <td class="small mono">${esc(b.dhcp || '—')}</td>
-            <td class="small">${vms.length}</td>
+            <td class="mono small">${ports.length ? esc(ports.join(', ')) : '—'}</td>
             <td>${vmLinks}</td>
+          </tr>`;
+        })
+        .join('');
+      const ifaceRows = ifaces
+        .map((it) => {
+          const addrs = it.addrs || [];
+          return `<tr>
+            <td class="mono"><strong>${esc(it.name)}</strong></td>
+            <td><span class="badge badge-offline">${esc(netKindLabel(it.kind))}</span></td>
+            <td>${ifaceStateBadge(it.state)}</td>
+            <td class="mono small">${esc(it.master || '—')}</td>
+            <td class="mono small">${esc(it.mac || '—')}</td>
+            <td class="small">${it.mtu || '—'}</td>
+            <td class="mono small">${addrs.length ? addrs.map((a) => esc(a)).join('<br/>') : '—'}</td>
+            <td>${
+              it.vm
+                ? `<span class="badge badge-running" style="cursor:pointer" data-act="sel-vm-name" data-node="${esc(g.node_id)}" data-name="${esc(it.vm)}">${esc(it.vm)}</span>`
+                : '<span class="mute small">—</span>'
+            }</td>
           </tr>`;
         })
         .join('');
       return `<div class="panel" style="margin-bottom:12px">
         <div class="panel-head">${esc(g.node_name)}
           ${g.online ? '' : `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`}
+          ${g.agent_version ? `<span class="badge badge-online">agent ${esc(g.agent_version)}</span>` : ''}
           <div class="spacer"></div>
           <span class="small mute">${esc(t('assets.updated'))} ${esc(g.ts ? fmtAgo(g.ts) : '—')}</span>
         </div>
+        ${assetsStaleHint(g)}
+        <div class="panel-head">${esc(t('net.bridges'))}<span class="mute small">${bridges.length}</span></div>
         ${
           bridges.length
             ? `<div class="table-wrap"><table class="table"><thead><tr>
                 <th>${esc(t('net.name'))}</th><th>${esc(t('net.type'))}</th><th>${esc(t('net.device'))}</th>
                 <th>${esc(t('net.mode'))}</th><th>${esc(t('net.state'))}</th><th>${esc(t('net.address'))}</th>
-                <th>DHCP</th><th>${esc(t('net.vms'))}</th><th>${esc(t('net.attached'))}</th>
-              </tr></thead><tbody>${rows}</tbody></table></div>`
+                <th>DHCP</th><th>${esc(t('net.ports'))}</th><th>${esc(t('net.attached'))}</th>
+              </tr></thead><tbody>${bridgeRows}</tbody></table></div>`
             : `<div class="empty">${esc(t('net.empty'))}</div>`
+        }
+        <div class="panel-head">${esc(t('net.ifaces'))}<span class="mute small">${ifaces.length}</span></div>
+        ${
+          ifaces.length
+            ? `<div class="table-wrap"><table class="table"><thead><tr>
+                <th>${esc(t('net.iface'))}</th><th>${esc(t('net.kind'))}</th><th>${esc(t('net.state'))}</th>
+                <th>${esc(t('net.master'))}</th><th>MAC</th><th>MTU</th><th>${esc(t('net.addrs'))}</th><th>${esc(t('net.vm'))}</th>
+              </tr></thead><tbody>${ifaceRows}</tbody></table></div>`
+            : `<div class="empty">${esc(t('net.no_ifaces'))}</div>`
         }
       </div>`;
     })
     .join('');
   return `<p class="hint" style="margin:0 0 10px">${esc(t('net.hint'))}</p>${panels}`;
+}
+
+// netKindLabel 返回网络接口类型的中文 / 英文名称。
+function netKindLabel(kind) {
+  const map = {
+    bridge: 'net.kind_bridge',
+    physical: 'net.kind_physical',
+    vlan: 'net.kind_vlan',
+    vnet: 'net.kind_vnet',
+    veth: 'net.kind_veth',
+    tun: 'net.kind_tun',
+    loopback: 'net.kind_loopback',
+  };
+  return t(map[kind] || 'net.kind_other');
+}
+
+// ifaceStateBadge 渲染接口的 UP / DOWN 状态。
+function ifaceStateBadge(state) {
+  const s = String(state || '').toUpperCase();
+  const cls = s === 'UP' ? 'badge-running' : s === 'DOWN' ? 'badge-stopped' : 'badge-offline';
+  return `<span class="badge ${cls}">${esc(s || '—')}</span>`;
+}
+
+// assetsStaleHint 节点在线却没有任何采集数据时，提示升级 agent。
+function assetsStaleHint(g) {
+  if (!g.online || g.ts) return '';
+  return `<div class="panel-body"><p class="hint">${esc(t('assets.stale_hint'))}</p></div>`;
 }
 
 /* ---------------- 节点 ---------------- */
@@ -933,7 +995,7 @@ async function vmView() {
         <div class="panel-head">${esc(t('ui.actions'))}</div>
         <div class="panel-body">
           <div class="row tight">
-            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}" ${vm.ip ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}" ${vm.ip || vm.ssh_host ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
             <button class="btn btn-sm" data-act="tab-jump" data-tab="connections">${esc(t('vms.connect'))}</button>
             <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="start">${esc(t('vms.start'))}</button>
             <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>
@@ -1751,6 +1813,21 @@ function openNodeTerminal(id) {
   });
 }
 
+// startVMSSH 优先使用「连接设置」里保存的 SSH 账号密码直接连接，缺配置时才弹登录框。
+function startVMSSH(vm) {
+  if (!vm) return;
+  const user = (vm.ssh_user || '').trim();
+  if (!user && !vm.ssh_password && !(vm.ssh_host || '').trim()) {
+    openVMSSH(vm.id, vm.name);
+    return;
+  }
+  terminalSession({
+    title: 'ssh · ' + (user || (vm.ssh_host || 'saved')) + ' @ ' + (vm.name || ''),
+    path: '/api/vms/' + vm.id + '/terminal',
+    init: { cols: 100, rows: 30 },
+  });
+}
+
 function openVMSSH(vmId, vmName) {
   openModal({
     title: t('conn.ssh_login') + ' · ' + (vmName || ''),
@@ -1982,7 +2059,7 @@ document.addEventListener('click', async (ev) => {
       setTab('connections');
       break;
     case 'vm-terminal':
-      openVMSSH(id, vm ? vm.name : '');
+      startVMSSH(vm);
       break;
     case 'ssh-connect':
       startSSH(id);
