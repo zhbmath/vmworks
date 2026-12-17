@@ -33,8 +33,10 @@ const TABS = {
 
 const ICON = {
   dc: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/><circle cx="4.6" cy="4.5" r=".7" fill="currentColor" stroke="none"/><circle cx="4.6" cy="11.5" r=".7" fill="currentColor" stroke="none"/></svg>',
-  node: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><rect x="5" y="5" width="6" height="6" rx="1"/><path d="M5 8h.01M11 8h.01"/></svg>',
-  group: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.4c0-.8.6-1.4 1.4-1.4h3.1l1.3 1.5h4.8c.8 0 1.4.6 1.4 1.4v5.3c0 .8-.6 1.4-1.4 1.4H3.4c-.8 0-1.4-.6-1.4-1.4V4.4Z"/></svg>',
+  // 单个节点：塔式服务器 / 工作站（机箱 + 硬盘位 + 电源键）
+  node: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="4.2" y="1.8" width="7.6" height="12.4" rx="1.3"/><path d="M6 4.3h4M6 6.3h4"/><circle cx="8" cy="11.2" r=".9"/></svg>',
+  // 节点分组：机架上的多台服务器
+  group: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="1.6" width="11" height="3.6" rx=".9"/><rect x="2.5" y="6.2" width="11" height="3.6" rx=".9"/><rect x="2.5" y="10.8" width="11" height="3.6" rx=".9"/><path d="M4.9 3.4h.01M4.9 8h.01M4.9 12.6h.01"/></svg>',
   vm: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="8.5" rx="1.2"/><path d="M6 13.5h4"/></svg>',
   gear: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/></svg>',
   pool: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg>',
