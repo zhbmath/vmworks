@@ -332,9 +332,9 @@ function renderTree() {
     ${treeScopeRow('storage', 'dc', '', 22)}
     ${treeScopeRow('network', 'dc', '', 22)}
     <div class="tree-item group" style="padding-left:22px" data-act="toggle-nodes">
-      <span class="tree-caret ${groupOpen ? 'open' : ''}">${ICON.caret}</span>
       ${ICON.group}<span class="label">${esc(t('tree.nodes'))}</span>
       <span class="mute small" style="margin-left:auto">${state.nodes.length}</span>
+      <span class="tree-caret tree-caret-end ${groupOpen ? 'open' : ''}">${ICON.caret}</span>
     </div>`;
 
   if (groupOpen) nodes.forEach((n) => {
@@ -343,9 +343,9 @@ function renderTree() {
     const active = state.sel.type === 'node' && state.sel.id === n.id;
     html += `
       <div class="tree-item node ${active ? 'active' : ''}" style="padding-left:40px" data-act="sel-node" data-id="${esc(n.id)}">
-        <span class="tree-caret ${open ? 'open' : ''}" data-act="toggle-node" data-id="${esc(n.id)}">${ICON.caret}</span>
         ${ICON.node}<span class="label">${esc(n.name)}</span>
         <span class="dot-state ${n.online ? 'on' : 'off'}"></span>
+        <span class="tree-caret tree-caret-end ${open ? 'open' : ''}" data-act="toggle-node" data-id="${esc(n.id)}">${ICON.caret}</span>
       </div>`;
     if (open) {
       html += treeScopeRow('storage', 'node', n.id, 58) + treeScopeRow('network', 'node', n.id, 58);
