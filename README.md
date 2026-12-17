@@ -28,6 +28,7 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
 | Storage module | Datacenter → Storage: libvirt pools (dir / logical / netfs / fs) plus host local directories, LVM volume groups and NFS mounts |
 | Network module | Datacenter → Network: libvirt networks (virbr0 / NAT) and host kernel bridges (br0 …) with the VMs attached to each |
 | Guest agent | Detects the qemu-guest-agent channel and whether the agent runs in the guest, with per-OS (Linux / Windows) install & configure flows |
+| One-click RDP | For desktop Linux guests the agent runs `grdctl` inside the guest via the guest agent, creates a TLS cert and enables GNOME Remote Desktop (empty password, port 3389) — no xrdp, connect with mstsc; the VM's RDP settings are filled in automatically |
 | Web terminals | Host shell and VM SSH terminal, both in the browser, tunnelled through the agent |
 | Protocols | Per-VM **SSH / RDP / VNC / SPICE / RustDesk** connection URIs, client commands and `.rdp` download |
 | i18n | Chinese / English switch in the console |

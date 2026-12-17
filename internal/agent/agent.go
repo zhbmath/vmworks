@@ -534,13 +534,16 @@ func (s *session) runVMDelete(ctx context.Context, id string, req protocol.VMDel
 	s.sendInventory(ctx, "")
 }
 
-// runVMQGA 检查 / 安装 qemu-guest-agent。
+// runVMQGA 检查 / 安装 qemu-guest-agent，或在 guest 内开启 RDP。
 func (s *session) runVMQGA(ctx context.Context, id string, req protocol.QGAReq) {
 	action := strings.ToLower(strings.TrimSpace(req.Action))
 	var resp protocol.QGAResp
-	if action == "install" {
+	switch action {
+	case "install":
 		resp = qgaInstall(ctx, req)
-	} else {
+	case "enable-rdp", "rdp":
+		resp = enableGuestRDP(ctx, strings.TrimSpace(req.Name))
+	default:
 		resp = qgaStatus(ctx, strings.TrimSpace(req.Name))
 	}
 	s.send(protocol.TypeVMQGAResp, id, resp)

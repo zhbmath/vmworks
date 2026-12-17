@@ -281,6 +281,11 @@ type QGAResp struct {
 	ExitCode   int    `json:"exit_code"`
 	Output     string `json:"output"`
 	Hint       string `json:"hint,omitempty"`
+	// 以下字段用于「开启 RDP（GNOME Remote Desktop）」场景
+	Desktop    bool   `json:"desktop,omitempty"`     // guest 是否为桌面版
+	RDPEnabled bool   `json:"rdp_enabled,omitempty"` // guest 内 GRD RDP 是否已开启
+	RDPUser    string `json:"rdp_user,omitempty"`    // GRD 的登录用户名
+	RDPPort    int    `json:"rdp_port,omitempty"`    // GRD 监听端口（默认 3389）
 }
 
 // PTYOpen 请求打开一个终端。

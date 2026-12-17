@@ -1015,6 +1015,10 @@ async function vmView() {
             <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="status" ${online ? '' : 'disabled'}>${esc(t('qga.check'))}</button>
             <button class="btn btn-sm btn-primary" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="install" data-os="${esc(vmQgaOS(vm))}" ${online ? '' : 'disabled'}>${esc(t('qga.install'))}</button>
           </div>
+          <div class="row tight mt8">
+            <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="enable-rdp" ${online ? '' : 'disabled'}>${esc(t('qga.rdp'))}</button>
+          </div>
+          <p class="hint">${esc(t('qga.rdp_hint'))}</p>
           <pre class="code hidden mt8" id="qga-out" style="max-height:200px;overflow:auto"></pre>
         </div>
         <div class="panel-head">${esc(t('ui.notes'))}</div>
@@ -1462,10 +1466,24 @@ async function vmQGA(id, action, osType) {
   const box = $('#qga-out');
   if (box) {
     box.classList.remove('hidden');
-    box.textContent = action === 'install' ? t('qga.installing') : t('action.loading');
+    box.textContent = action === 'install' ? t('qga.installing') : action === 'enable-rdp' ? t('qga.rdp_working') : t('action.loading');
   }
   try {
     const res = await api('/api/vms/' + id + '/qga', { method: 'POST', body: { action, os_type: osType || 'linux' } });
+    if (action === 'enable-rdp') {
+      const lines = [];
+      if (res.output) lines.push((res.output || '').trim());
+      if (res.hint) lines.push('', res.hint);
+      if (box) box.textContent = lines.join('\n');
+      toast(res.rdp_enabled ? t('qga.rdp_ok') : res.hint || t('qga.rdp_fail'), !res.rdp_enabled);
+      setTimeout(async () => {
+        try {
+          await loadAll();
+        } catch (e) {}
+        render();
+      }, 800);
+      return;
+    }
     const lines = [
       t('qga.channel') + ': ' + (res.configured ? 'OK' : '—'),
       t('qga.running') + ': ' + (res.running ? 'OK' : '—'),

@@ -135,6 +135,11 @@ const I18N = {
     'qga.not_running': 'guest 内未运行',
     'qga.install_done': 'qga 安装 / 配置已下发',
     'qga.install_fail': 'qga 安装未完成，请查看输出',
+    'qga.rdp': '开启 RDP（GNOME 远程桌面）',
+    'qga.rdp_hint': '仅对桌面版 Linux 虚机有效：通过 guest-agent 在 guest 内为用户生成 TLS 证书并执行 grdctl rdp enable（空密码、端口 3389），无需安装 xrdp，可直接用 mstsc 连接。',
+    'qga.rdp_working': '正在 guest 内开启 GNOME 远程桌面…',
+    'qga.rdp_ok': '已开启 RDP，可用 mstsc 连接 3389',
+    'qga.rdp_fail': '开启 RDP 失败，请查看输出',
 
     'assets.probe': '重新探测',
     'assets.probing': '已请求节点重新采集网络与存储',
@@ -462,6 +467,11 @@ const I18N = {
     'qga.not_running': 'Agent not running',
     'qga.install_done': 'qga install / configure dispatched',
     'qga.install_fail': 'qga install incomplete, see output',
+    'qga.rdp': 'Enable RDP (GNOME Remote Desktop)',
+    'qga.rdp_hint': 'Desktop Linux guests only: creates a TLS cert for the desktop user and runs grdctl rdp enable inside the guest via the guest agent (empty password, port 3389). No xrdp needed — connect with mstsc directly.',
+    'qga.rdp_working': 'Enabling GNOME Remote Desktop inside the guest…',
+    'qga.rdp_ok': 'RDP enabled, connect with mstsc on 3389',
+    'qga.rdp_fail': 'Failed to enable RDP, see output',
 
     'assets.probe': 'Re-probe',
     'assets.probing': 'Nodes asked to re-collect network and storage info',

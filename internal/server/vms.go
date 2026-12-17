@@ -257,7 +257,9 @@ func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := strings.ToLower(strings.TrimSpace(req.Action))
-	if action != "install" {
+	switch action {
+	case "install", "enable-rdp", "rdp":
+	default:
 		action = "status"
 	}
 	c, ok := s.h.Get(node.ID)
@@ -266,8 +268,11 @@ func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	timeout := 60 * time.Second
-	if action == "install" {
+	switch action {
+	case "install":
 		timeout = 620 * time.Second
+	case "enable-rdp", "rdp":
+		timeout = 260 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout+10*time.Second)
 	defer cancel()
@@ -290,6 +295,27 @@ func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
 	if action == "install" {
 		s.st.AddEvent("info", "vm.qga", node.ID, vm.ID,
 			fmt.Sprintf("%s 为 %s 安装 qemu-guest-agent (exit %d)", s.clientName(r), vm.Name, resp.ExitCode))
+	}
+	// 开启 RDP 成功后，自动把连接参数写进虚机的 RDP 设置
+	if (action == "enable-rdp" || action == "rdp") && resp.RDPEnabled {
+		host := strings.TrimSpace(vm.RDPHost)
+		if host == "" {
+			host = vm.IP
+		}
+		port := resp.RDPPort
+		if port <= 0 {
+			port = 3389
+		}
+		patch := store.VMConnPatch{RDPHost: &host, RDPPort: &port}
+		if resp.RDPUser != "" {
+			user := resp.RDPUser
+			patch.RDPUser = &user
+		}
+		if _, err := s.st.UpdateVMConn(vm.ID, patch); err == nil {
+			s.st.AddEvent("info", "vm.rdp", node.ID, vm.ID,
+				fmt.Sprintf("%s 为 %s 开启 GNOME 远程桌面（%s:%d，用户 %s）",
+					s.clientName(r), vm.Name, host, port, resp.RDPUser))
+		}
 	}
 	writeOK(w, resp)
 }
