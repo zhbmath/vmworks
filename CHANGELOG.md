@@ -8,6 +8,22 @@
 
 ---
 
+## v0.5.3 (2026-12-17)
+
+**修复：Windows 服务启动报 1053 / 服务没有及时响应启动或控制请求**
+- 之前把普通控制台进程直接注册成服务，进程从不向 SCM 汇报 `SERVICE_RUNNING`，所以必然 1053。
+  现在实现了真正的服务宿主：`svc.Run` + `StartPending → Running → StopPending` 状态机，
+  支持 `sc stop` / 关机停止，监听异常时以非零退出码结束。
+- 服务启动参数改为 `"<exe>" --service --data-dir <dir>`，监听地址从配置文件读取
+  （`--install --addr ...` 会先写入配置），重复 `--install` 会把旧注册的参数改过来。
+- 服务没有控制台，日志写入 `<数据目录>/vmworks.log`。
+- 服务已存在但卡在 START_PENDING 时给出明确提示：`sc stop` + `sc delete` 后重新 `--install`。
+- Linux systemd unit 的 `Restart=on-failure` 改为 `Restart=always`，保证自动升级后
+  （进程正常退出）能被 systemd 重新拉起。
+- 顺带把 run() 拆成 initApp / Start / Stop / Wait，便于服务托管复用同一套初始化逻辑。
+
+---
+
 ## v0.5.2 (2026-12-17)
 
 **修复**

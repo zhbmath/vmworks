@@ -17,3 +17,9 @@ func installService(_, _, _ string) error {
 
 // serviceHint 返回安装后的服务管理命令提示。
 func serviceHint() string { return "" }
+
+// maybeRunAsService 该平台不支持系统服务。
+func maybeRunAsService(options) (bool, error) { return false, nil }
+
+// isWindowsService 该平台没有服务管理器握手。
+func isWindowsService() (bool, error) { return false, nil }

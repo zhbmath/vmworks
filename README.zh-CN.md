@@ -88,7 +88,8 @@ flowchart LR
 ./vmworks --install --addr 192.168.0.1:8008
 ```
 
-`--install` 在 Windows 上通过服务管理器注册 `vmworks` 服务（`sc query vmworks` 查看），
+`--install` 在 Windows 上通过服务管理器注册 `vmworks` 服务（`sc query vmworks` 查看；服务以
+`--service` 由 SCM 托管，日志写入 `<数据目录>\vmworks.log`），
 在 Linux 上写入 `/etc/systemd/system/vmworks.service` 并执行 `systemctl enable --now vmworks`。
 
 终端输出示例：

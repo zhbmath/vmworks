@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -76,6 +78,7 @@ func main() {
 	updateInterval := fs.Duration("update-interval", 6*time.Hour, "检查服务端新版本的间隔")
 	updateRepo := fs.String("update-repo", "zhbmath/vmworks", "自动升级使用的 GitHub 仓库")
 	showVersion := fs.Bool("version", false, "打印版本号")
+	serviceMode := fs.Bool("service", false, "以系统服务方式运行（由服务管理器传入）")
 	resetPw := fs.Bool("reset-password", false, "重置管理员密码")
 	adminUser := fs.String("user", "admin", "管理员用户名")
 	jsonOut := fs.Bool("json", false, "host-check / host-prepare 以 JSON 输出")
@@ -130,12 +133,27 @@ func main() {
 		updateInterval: *updateInterval,
 		updateRepo:     *updateRepo,
 	}
+	// Windows 服务方式启动时（由 SCM 拉起），交给 svc.Run 托管并汇报状态
+	if *serviceMode || isServiceProcess() {
+		if handled, serr := maybeRunAsService(opts); handled {
+			if serr != nil {
+				log.Printf("服务运行失败: %v", serr)
+				os.Exit(1)
+			}
+			return
+		}
+	}
 	if err := run(opts); err != nil {
 		log.Printf("启动失败: %v", err)
 		os.Exit(1)
 	}
 }
 
+// isServiceProcess 在 Windows 上判断当前进程是否由服务管理器启动。
+func isServiceProcess() bool {
+	handled, _ := isWindowsService()
+	return handled
+}
 func usage() {
 	out := os.Stderr
 	fmt.Fprintf(out, `vmworks %s - 简单实用的虚拟机管理平台
@@ -213,14 +231,31 @@ func printHostSummary() {
 	}
 }
 
-func run(opts options) error {
+// app 是初始化完成的服务端实例，可由 CLI 前台运行，也可由系统服务托管。
+type app struct {
+	cfg      *config
+	dir      string
+	password string
+	st       *store.Store
+	srv      *server.Server
+	http     *http.Server
+	lg       *log.Logger
+	ctx      context.Context
+	cancel   context.CancelFunc
+	errCh    chan error
+	stopped  chan struct{}
+	once     sync.Once
+}
+
+// initApp 读取配置、打开数据库、必要时创建管理员，并构建服务端（尚未开始监听）。
+func initApp(opts options, out io.Writer) (*app, error) {
 	// 清理上次自动升级留下的 vmworks.exe.old（Windows）
 	if exe, err := os.Executable(); err == nil {
 		selfupdate.CleanupOld(exe)
 	}
 	dir := resolveDataDir(opts.dataDir)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("创建数据目录 %s 失败: %w", dir, err)
+		return nil, fmt.Errorf("创建数据目录 %s 失败: %w", dir, err)
 	}
 
 	cfg, exists := loadConfig(dir)
@@ -254,39 +289,44 @@ func run(opts options) error {
 	dbPath := filepath.Join(dir, "vmworks.db")
 	st, err := store.Open(dbPath)
 	if err != nil {
-		return fmt.Errorf("打开数据库失败: %w", err)
-	}
-	defer st.Close()
-
-	if opts.resetPassword {
-		return resetPassword(st, cfg.AdminUser)
+		return nil, fmt.Errorf("打开数据库失败: %w", err)
 	}
 
 	password := ""
 	n, err := st.CountUsers()
 	if err != nil {
-		return err
+		st.Close()
+		return nil, err
 	}
 	if n == 0 {
 		password = idgen.Password(16)
 		hash, herr := auth.HashPassword(password)
 		if herr != nil {
-			return herr
+			st.Close()
+			return nil, herr
 		}
 		if _, cerr := st.CreateUser(cfg.AdminUser, hash, "admin"); cerr != nil {
-			return fmt.Errorf("创建管理员失败: %w", cerr)
+			st.Close()
+			return nil, fmt.Errorf("创建管理员失败: %w", cerr)
 		}
-	}
-	if err := saveConfig(dir, cfg); err != nil {
-		return fmt.Errorf("写入配置文件失败: %w", err)
-	}
-
-	if password != "" {
 		st.AddEvent("info", "install", "", "", "完成本地安装，创建管理员 "+cfg.AdminUser)
 	}
+	if err := saveConfig(dir, cfg); err != nil {
+		st.Close()
+		return nil, fmt.Errorf("写入配置文件失败: %w", err)
+	}
 
-	lg := log.New(os.Stdout, "", log.LstdFlags)
-	srv := server.New(server.Config{
+	a := &app{
+		cfg:      cfg,
+		dir:      dir,
+		password: password,
+		st:       st,
+		lg:       log.New(out, "", log.LstdFlags),
+		errCh:    make(chan error, 1),
+		stopped:  make(chan struct{}),
+	}
+	a.ctx, a.cancel = context.WithCancel(context.Background())
+	a.srv = server.New(server.Config{
 		Addr:       cfg.Addr,
 		DataDir:    dir,
 		Version:    version,
@@ -295,7 +335,79 @@ func run(opts options) error {
 		MCPEnabled: cfg.MCPEnabled,
 		MCPToken:   cfg.MCPToken,
 		Debug:      opts.debug,
-	}, st, lg)
+	}, st, a.lg)
+	return a, nil
+}
+
+// Start 启动维护任务、自动升级与 HTTP 监听（后台运行，不阻塞）。
+func (a *app) Start(opts options) error {
+	go a.srv.StartMaintenance(a.ctx)
+	if opts.autoUpdate {
+		go selfupdate.Run(a.ctx, selfupdate.Options{
+			Repo:     opts.updateRepo,
+			Current:  version,
+			Interval: opts.updateInterval,
+			Logger:   a.lg,
+			OnUpgrade: func(from, to string) {
+				a.st.AddEvent("info", "server.upgrade", "", "",
+					fmt.Sprintf("服务端自动升级 %s → %s", from, to))
+			},
+		})
+	}
+	ln, err := net.Listen("tcp", a.cfg.Addr)
+	if err != nil {
+		return fmt.Errorf("监听 %s 失败: %w", a.cfg.Addr, err)
+	}
+	a.http = &http.Server{
+		Handler:           a.srv.Handler(),
+		ReadHeaderTimeout: 20 * time.Second,
+		IdleTimeout:       180 * time.Second,
+	}
+	go func() {
+		err := a.http.Serve(ln)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			a.errCh <- err
+		}
+		close(a.stopped)
+	}()
+	return nil
+}
+
+// Stop 优雅关闭（幂等）。
+func (a *app) Stop() {
+	a.once.Do(func() {
+		a.cancel()
+		shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		a.srv.Close()
+		if a.http != nil {
+			_ = a.http.Shutdown(shCtx)
+		}
+		a.st.Close()
+	})
+}
+
+// Wait 阻塞直到监听结束，返回监听错误。
+func (a *app) Wait() error {
+	select {
+	case err := <-a.errCh:
+		<-a.stopped
+		return err
+	case <-a.stopped:
+		return nil
+	}
+}
+
+func run(opts options) error {
+	a, err := initApp(opts, os.Stdout)
+	if err != nil {
+		return err
+	}
+	defer a.Stop()
+
+	if opts.resetPassword {
+		return resetPassword(a.st, a.cfg.AdminUser)
+	}
 
 	// --install：注册为系统服务并开机自启，然后退出（服务在后台常驻）。
 	if opts.install {
@@ -303,10 +415,10 @@ func run(opts options) error {
 		if err != nil {
 			return fmt.Errorf("获取可执行文件路径失败: %w", err)
 		}
-		if err := installService(exe, cfg.Addr, dir); err != nil {
+		if err := installService(exe, a.cfg.Addr, a.dir); err != nil {
 			return err
 		}
-		printInstallBanner(cfg, dir, password)
+		printInstallBanner(a.cfg, a.dir, a.password)
 		fmt.Printf(" 系统服务        : 已注册为 %s 并设为开机自启（%s）\n", serviceName, runtime.GOOS)
 		if hint := serviceHint(); hint != "" {
 			fmt.Printf(" 服务管理        : %s\n", hint)
@@ -319,56 +431,32 @@ func run(opts options) error {
 		return nil
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	go srv.StartMaintenance(ctx)
-	if opts.autoUpdate {
-		go selfupdate.Run(ctx, selfupdate.Options{
-			Repo:     opts.updateRepo,
-			Current:  version,
-			Interval: opts.updateInterval,
-			Logger:   log.New(os.Stdout, "[updater] ", log.LstdFlags),
-			OnUpgrade: func(from, to string) {
-				st.AddEvent("info", "server.upgrade", "", "",
-					fmt.Sprintf("服务端自动升级 %s → %s", from, to))
-			},
-		})
-	}
-
-	if password != "" || opts.initOnly {
-		printInstallBanner(cfg, dir, password)
+	if a.password != "" || opts.initOnly {
+		printInstallBanner(a.cfg, a.dir, a.password)
 		if runtime.GOOS == "linux" {
 			printHostSummary()
 		}
 	} else {
-		printServeBanner(cfg, dir)
+		printServeBanner(a.cfg, a.dir)
 	}
 	if opts.initOnly {
 		return nil
 	}
 
-	httpSrv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 20 * time.Second,
-		IdleTimeout:       180 * time.Second,
+	if err := a.Start(opts); err != nil {
+		return err
 	}
-	done := make(chan struct{})
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	go func() {
 		<-ctx.Done()
 		fmt.Println("\n正在关闭服务 ...")
-		shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		srv.Close()
-		_ = httpSrv.Shutdown(shCtx)
-		close(done)
+		a.Stop()
 	}()
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	<-done
-	lg.Println("已退出")
-	return nil
+	err = a.Wait()
+	a.lg.Println("已退出")
+	return err
 }
 
 func resetPassword(st *store.Store, username string) error {

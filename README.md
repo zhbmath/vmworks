@@ -72,7 +72,8 @@ VM network.
 ./vmworks --install --addr 192.168.0.1:8008
 ```
 
-On Windows `--install` creates the `vmworks` service (`sc query vmworks`); on Linux it writes
+On Windows `--install` creates the `vmworks` service (`sc query vmworks`); the binary is then hosted by
+the service manager via `--service` and logs to `<data-dir>\vmworks.log`. On Linux it writes
 `/etc/systemd/system/vmworks.service` and runs `systemctl enable --now vmworks`.
 
 ```

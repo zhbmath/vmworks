@@ -24,7 +24,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=%s serve --addr %s --data-dir %s
-Restart=on-failure
+Restart=always
 RestartSec=3
 LimitNOFILE=65535
 
@@ -51,3 +51,9 @@ WantedBy=multi-user.target
 func serviceHint() string {
 	return "systemctl status vmworks / systemctl restart vmworks / journalctl -u vmworks -f"
 }
+
+// maybeRunAsService Linux 由 systemd 直接托管前台进程，无需 SCM 交互。
+func maybeRunAsService(options) (bool, error) { return false, nil }
+
+// isWindowsService Linux 上没有服务管理器握手。
+func isWindowsService() (bool, error) { return false, nil }
