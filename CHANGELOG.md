@@ -8,6 +8,23 @@
 
 ---
 
+## v0.7.18 (2026-12-17)
+
+**新增：多平台纳管（Proxmox VE）**
+- `vmworks-agent` 启动时先探测宿主机用的是哪套虚拟化工具栈：`pve`（`qm` + `/etc/pve`）、
+  `libvirt`（`virsh`）或 `none`，随 hello 与清单上报，节点记录里的 `hypervisor` 即节点类型。
+- PVE 节点改用 `qm` 工具栈采集虚机：`qm list` + `qm config` 得到 vmid、名称、状态、vCPU（cores×sockets）、
+  内存、磁盘、网桥、`onboot`、qemu-guest-agent；`qm agent` 探测 guest IP 与操作系统，
+  `qm showcmd` 解析 VNC 端口；存储改用 `pvesm status` + `/etc/pve/storage.cfg`（path / vgname / thinpool），
+  采集失败时回落到通用探测。
+- 虚机操作按平台分流：PVE 节点走 `qm start/stop/shutdown/reboot/reset/suspend/resume`，
+  删除走 `qm destroy`；创建虚机请在 PVE 内完成（控制台对 PVE 节点置灰并给出提示）。
+- 协议与数据库新增虚机 `ext_id`（PVE 为 vmid，老库自动迁移），VM 操作、删除与 QGA 请求都携带该 ID。
+- Web 控制台：左侧树节点、节点列表、节点概要、虚机概要显示 `PVE` / `libvirt` / `未检测到` 徽章，
+  虚机名旁显示 `#vmid`；`qm agent` 探测到的系统信息会写回虚机 OS。
+
+---
+
 ## v0.7.17 (2026-12-17)
 
 **新增：数据中心 · 备份模块（一键导出虚机连接信息）**

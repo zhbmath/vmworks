@@ -237,6 +237,24 @@ ws(s)://<server>/api/vms/<vm-id>/tunnel?proto=vnc&host=<ip>&port=5900
 - **节点代理**：Linux（amd64 / arm64，KVM/libvirt 场景）；Windows / macOS 可运行但仅主机级能力（无 libvirt）。
 - 服务端内置 `linux/amd64` 与 `linux/arm64` 两个代理，其它平台可从 Releases 单独下载。
 
+### 多平台纳管：Proxmox VE
+
+agent 启动时会先探测宿主机用的是哪套虚拟化工具栈，并把结果作为节点类型上报：
+
+| 节点类型 | 探测条件 | 采集方式 |
+| --- | --- | --- |
+| `pve` | 存在 `qm` 命令且 `/etc/pve` 目录可用 | `qm list` / `qm config` / `qm agent` / `qm showcmd`，存储用 `pvesm status` + `/etc/pve/storage.cfg` |
+| `libvirt` | 存在 `virsh` | 现有的 `virsh` + `dumpxml` 体系 |
+| `none` | 两者都没有 | 只做主机级监控（CPU / 内存 / 磁盘 / 网络） |
+
+PVE 节点接入后：
+
+- Web 控制台（左侧树、节点列表、节点概要、虚机概要）用 `PVE` 徽章标记节点类型，虚机名后显示 `#vmid`。
+- 虚机清单、状态、vCPU / 内存、磁盘（`storage:volume,size=32G`）、网桥、`onboot`、qemu-guest-agent 状态与
+  guest IP / 操作系统（`qm agent`）全部自动采集。
+- 启动 / 关机 / 重启 / 强制关机 / 删除等操作自动走 `qm`；创建虚机请在 PVE 中完成，vmworks 会自动纳管。
+- 存储池来自 `pvesm status`，并补上 `path` / `vgname` / `thinpool` 等来源信息。
+
 ## 常用命令
 
 ```bash

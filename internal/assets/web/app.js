@@ -353,6 +353,7 @@ function renderTree() {
     html += `
       <div class="tree-item node ${active ? 'active' : ''}" style="padding-left:40px" data-act="sel-node" data-id="${esc(n.id)}">
         ${ICON.node}<span class="label">${esc(n.name)}</span>
+        ${String(n.hypervisor || '').toLowerCase() === 'pve' ? `<span class="badge badge-paused" style="height:14px;padding:0 5px;font-size:9px;margin-left:4px">PVE</span>` : ''}
         <span class="dot-state ${n.online ? 'on' : 'off'}"></span>
         <span class="tree-caret tree-caret-end ${open ? 'open' : ''}" data-act="toggle-node" data-id="${esc(n.id)}">${ICON.caret}</span>
       </div>`;
@@ -472,10 +473,11 @@ function toolbarHTML() {
   if (t2 === 'node') {
     const n = state.nodes.find((x) => x.id === id) || {};
     const on = !!n.online;
+    const pve = String(n.hypervisor || '').toLowerCase() === 'pve';
     return `<button class="btn btn-sm" data-act="node-terminal" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.terminal'))}</button>
       <button class="btn btn-sm" data-act="node-exec" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.exec'))}</button>
       <button class="btn btn-sm" data-act="node-inventory" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.inventory'))}</button>
-      <button class="btn btn-sm" data-act="create-vm" data-id="${esc(id)}" ${on ? '' : 'disabled'}>+ ${esc(t('vms.create'))}</button>
+      <button class="btn btn-sm" data-act="create-vm" data-id="${esc(id)}" ${on && !pve ? '' : 'disabled'} title="${pve ? esc(t('vms.create_pve_hint')) : ''}">+ ${esc(t('vms.create'))}</button>
       <button class="btn btn-sm btn-danger" data-act="node-delete" data-id="${esc(id)}" data-name="${esc(n.name || '')}">${esc(t('action.delete'))}</button>`;
   }
   if (t2 === 'vm') {
@@ -612,7 +614,7 @@ function dcNodes() {
         ${
           state.nodes.length
             ? `<table class="table"><thead><tr>
-                <th>${esc(t('nodes.name'))}</th><th>${esc(t('nodes.status'))}</th><th>${esc(t('nodes.host'))}</th>
+                <th>${esc(t('nodes.name'))}</th><th>${esc(t('nodes.status'))}</th><th>${esc(t('nodes.platform'))}</th><th>${esc(t('nodes.host'))}</th>
                 <th>${esc(t('nodes.address'))}</th><th>${esc(t('nodes.cpu'))}</th><th>${esc(t('nodes.memory'))}</th>
                 <th>${esc(t('nodes.disk'))}</th><th>${esc(t('nodes.vms'))}</th><th>${esc(t('nodes.last_seen'))}</th>
               </tr></thead><tbody>
@@ -621,6 +623,7 @@ function dcNodes() {
                   (n) => `<tr class="clickable" data-act="sel-node" data-id="${esc(n.id)}">
                   <td><strong>${esc(n.name)}</strong>${n.mode === 'listen' ? ` <span class="small mute">(${esc(t('nodes.mode_listen'))})</span>` : ''}</td>
                   <td>${nodeStatusBadge(n)}</td>
+                  <td>${platformBadge(n.hypervisor)}</td>
                   <td class="mono small">${esc(n.hostname || '—')}</td>
                   <td class="mono small">${esc(n.address || '—')}</td>
                   <td class="small">${n.cpu || '—'}</td>
@@ -657,7 +660,7 @@ function vmsTable(list) {
       .map((v) => {
         const running = String(v.state || '').toLowerCase() === 'running';
         return `<tr class="clickable" data-act="sel-vm" data-id="${esc(v.id)}">
-          <td><strong>${esc(v.name)}</strong>${v.os ? ` <span class="small mute">${esc(v.os)}</span>` : ''}</td>
+          <td><strong>${esc(v.name)}</strong>${v.ext_id ? ` <span class="small mute mono">#${esc(v.ext_id)}</span>` : ''}${v.os ? ` <span class="small mute">${esc(v.os)}</span>` : ''}</td>
           <td>${vmStateBadge(v.state)}</td>
           <td class="small"><span class="mono">${esc(v.node_name || '')}</span>
             ${v.node_online ? '' : `<span class="small mute">(${esc(t('status.offline'))})</span>`}</td>
@@ -1169,7 +1172,7 @@ async function nodeView() {
     [t('nodes.memory'), fmtMem(n.mem_mb)],
     [t('nodes.disk'), `${fmtGB(n.disk_free_gb)} / ${fmtGB(n.disk_gb)}`],
     [t('nodes.agent_version'), agentCell],
-    ['libvirt', n.libvirt ? esc(n.hypervisor || 'yes') : 'no'],
+    [t('nodes.platform'), platformBadge(n.hypervisor)],
     [t('nodes.listen_addr'), `<span class="mono">${esc(n.listen_addr || '—')}</span>`],
     [t('nodes.last_seen'), esc(n.last_seen ? fmtDate(n.last_seen) : '—')],
   ];
@@ -1231,6 +1234,8 @@ async function vmView() {
       [t('vms.ip'), `<span class="mono">${esc(vm.ip || '—')}</span>`],
       ['VNC', vm.vnc_port ? `<span class="mono">127.0.0.1:${vm.vnc_port}</span>` : '—'],
       ['UUID', `<span class="mono small">${esc(vm.uuid || '—')}</span>`],
+      ...(vm.ext_id ? [[t('vms.ext_id'), `<span class="mono">${esc(vm.ext_id)}</span>`]] : []),
+      [t('vms.platform'), platformBadge(node.hypervisor)],
       ['OS', esc(vm.os || '—')],
       [t('vms.autostart'), vm.autostart ? 'yes' : 'no'],
       [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span>`],
@@ -1376,6 +1381,8 @@ async function vmView() {
   const rows = [
     [t('vms.state'), vmStateBadge(vm.state)],
     [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span> ${data.node_online === false ? `<span class="badge badge-offline">${esc(t('status.offline'))}</span>` : ''}`],
+    ...(vm.ext_id ? [[t('vms.ext_id'), `<span class="mono">${esc(vm.ext_id)}</span>`]] : []),
+    [t('vms.platform'), platformBadge(node.hypervisor)],
     [t('vms.vcpus'), vm.vcpus || '—'],
     [t('vms.memory'), fmtMem(vm.memory_mb)],
     [t('vms.ip'), `<span class="mono">${esc(vm.ip || '—')}</span>`],
@@ -1569,6 +1576,15 @@ function nodeStatusBadge(n) {
   if (n.online) return `<span class="badge badge-online">${esc(t('status.online'))}</span>`;
   if (n.status === 'pending') return `<span class="badge badge-pending">${esc(t('status.pending'))}</span>`;
   return `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`;
+}
+
+// platformBadge 标记节点所属虚拟化平台：PVE / libvirt / 未检测到（或采集异常）。
+function platformBadge(h) {
+  const p = String(h || '').toLowerCase();
+  if (p === 'pve') return `<span class="badge badge-paused" title="${esc(t('nodes.platform'))}">${esc(t('platform.pve'))}</span>`;
+  if (p === 'libvirt') return `<span class="badge badge-running">${esc(t('platform.libvirt'))}</span>`;
+  if (p === 'error') return `<span class="badge badge-error">${esc(t('platform.error'))}</span>`;
+  return `<span class="badge badge-offline">${esc(t('platform.none'))}</span>`;
 }
 
 function vmStateBadge(s) {

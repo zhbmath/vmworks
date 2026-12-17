@@ -1,0 +1,619 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zhbmath/vmworks/internal/protocol"
+)
+
+/* ---------------- PVE（Proxmox VE）纳管 ---------------- */
+
+// pveVM 是 `qm list` 一行解析出的概要。
+type pveVM struct {
+	VMID   int
+	Name   string
+	Status string
+	MemMB  int64
+	BootGB float64
+}
+
+// runPVE 执行一条 PVE 命令行工具（qm / pvesm 等）。
+func runPVE(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			msg := strings.TrimSpace(string(ee.Stderr))
+			if msg != "" {
+				return strings.TrimSpace(string(out)), fmt.Errorf("%s %s: %s", name, args[0], msg)
+			}
+		}
+		return strings.TrimSpace(string(out)), fmt.Errorf("%s %s: %w", name, args[0], err)
+	}
+	return string(out), nil
+}
+
+// listPVEVMs 用 qm 列出 PVE 上的全部虚机，并逐台补全配置细节。
+func listPVEVMs(parent context.Context) ([]protocol.VM, error) {
+	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
+	defer cancel()
+
+	out, err := runPVE(ctx, "qm", "list")
+	if err != nil {
+		return nil, err
+	}
+	list := parseQMList(out)
+	if len(list) > maxVMsPerNode {
+		list = list[:maxVMsPerNode]
+	}
+	vms := make([]protocol.VM, len(list))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, item := range list {
+		wg.Add(1)
+		go func(i int, item pveVM) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			vms[i] = pveVMDetail(ctx, item)
+		}(i, item)
+	}
+	wg.Wait()
+	return vms, nil
+}
+
+// pveVMDetail 读取单台虚机的配置与运行态信息。
+func pveVMDetail(ctx context.Context, item pveVM) protocol.VM {
+	cfg := map[string]string{}
+	if out, err := runPVE(ctx, "qm", "config", strconv.Itoa(item.VMID)); err == nil {
+		cfg = parseQMConfig(out)
+	}
+	v := pveVMFromConfig(item.VMID, item.Status, cfg)
+	if v.MemoryMB == 0 && item.MemMB > 0 {
+		v.MemoryMB = item.MemMB
+	}
+	if strings.EqualFold(v.State, "running") {
+		if v.QGA && pveAgentPing(ctx, item.VMID) {
+			v.QGARunning = true
+			if info, _ := pveAgentOSInfo(ctx, item.VMID); info != "" {
+				v.OS = info
+			}
+		}
+		if v.IP == "" && v.QGA {
+			v.IP = pveAgentIP(ctx, item.VMID)
+		}
+	}
+	if v.VNCPort == 0 {
+		v.VNCPort = pveVNCPort(ctx, item.VMID)
+	}
+	return v
+}
+
+// parseQMList 解析 `qm list`：
+//
+//	VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID
+//	 100 ubuntu2204           running        2048             32.00 4242
+func parseQMList(out string) []pveVM {
+	var list []pveVM
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 {
+			continue
+		}
+		vmid, err := strconv.Atoi(f[0]) // 表头 VMID 无法转成数字，自动跳过
+		if err != nil {
+			continue
+		}
+		v := pveVM{VMID: vmid, Name: f[1], Status: strings.ToLower(f[2])}
+		if len(f) > 3 {
+			if mb, cerr := strconv.ParseInt(f[3], 10, 64); cerr == nil {
+				v.MemMB = mb
+			}
+		}
+		if len(f) > 4 {
+			if gb, cerr := strconv.ParseFloat(f[4], 64); cerr == nil {
+				v.BootGB = gb
+			}
+		}
+		list = append(list, v)
+	}
+	return list
+}
+
+// parseQMConfig 解析 `qm config <vmid>` 的 "key: value" 行。
+func parseQMConfig(out string) map[string]string {
+	kv := make(map[string]string, 24)
+	for _, line := range strings.Split(out, "\n") {
+		idx := strings.Index(line, ":")
+		if idx <= 0 {
+			continue
+		}
+		k := strings.TrimSpace(line[:idx])
+		v := strings.TrimSpace(line[idx+1:])
+		if k != "" && v != "" {
+			kv[k] = v
+		}
+	}
+	return kv
+}
+
+// pveVMFromConfig 把 `qm config` 的信息转换成统一的虚机视图。
+func pveVMFromConfig(vmid int, status string, cfg map[string]string) protocol.VM {
+	name := strings.TrimSpace(cfg["name"])
+	if name == "" {
+		name = "vm-" + strconv.Itoa(vmid)
+	}
+	v := protocol.VM{
+		Name:      name,
+		ExtID:     strconv.Itoa(vmid),
+		State:     strings.ToLower(strings.TrimSpace(status)),
+		Autostart: cfg["onboot"] == "1",
+		QGA:       pveAgentEnabled(cfg["agent"]),
+	}
+	if v.State == "" {
+		v.State = "unknown"
+	}
+	cores := atoiOr(cfg["cores"], 0)
+	sockets := atoiOr(cfg["sockets"], 1)
+	if cores > 0 {
+		v.VCPUs = cores * sockets
+	}
+	if mb := atoiOr(cfg["memory"], 0); mb > 0 {
+		v.MemoryMB = int64(mb)
+	}
+	v.Disks = pveDisks(cfg)
+	v.Networks = pveNetworks(cfg)
+	return v
+}
+
+// pveAgentEnabled 判断 PVE 配置里的 agent 字段是否启用（agent: 1 / agent: 1,fstrim_cloned_disks=1）。
+func pveAgentEnabled(v string) bool {
+	v = strings.TrimSpace(v)
+	return v == "1" || strings.HasPrefix(v, "1,") || strings.HasPrefix(v, "1 ")
+}
+
+// pveDisks 收集虚机磁盘（storage:volume 形式），跳过光驱。
+func pveDisks(cfg map[string]string) []string {
+	keys := []string{"scsi", "virtio", "sata", "ide"}
+	out := make([]string, 0, 4)
+	for _, prefix := range keys {
+		for i := 0; i < 16; i++ {
+			val := strings.TrimSpace(cfg[prefix+strconv.Itoa(i)])
+			if val == "" || val == "none" {
+				continue
+			}
+			if strings.Contains(val, "media=cdrom") {
+				continue
+			}
+			out = append(out, val)
+			if len(out) >= 32 {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+// pveNetworks 收集虚机网卡挂载的网桥（net0: virtio=MAC,bridge=vmbr0）。
+func pveNetworks(cfg map[string]string) []string {
+	out := make([]string, 0, 2)
+	for i := 0; i < 8; i++ {
+		val := strings.TrimSpace(cfg["net"+strconv.Itoa(i)])
+		if val == "" {
+			continue
+		}
+		bridge := kvField(val, "bridge")
+		if bridge == "" {
+			bridge = kvField(val, "trunks")
+		}
+		if bridge != "" {
+			out = append(out, bridge)
+		}
+	}
+	return out
+}
+
+// kvField 从 "a=1,b=2" 形式的参数串里取某个键的值。
+func kvField(s, key string) string {
+	for _, part := range strings.Split(s, ",") {
+		idx := strings.Index(part, "=")
+		if idx <= 0 {
+			continue
+		}
+		if strings.TrimSpace(part[:idx]) == key {
+			return strings.TrimSpace(part[idx+1:])
+		}
+	}
+	return ""
+}
+
+// pveVNCPort 从 `qm showcmd` 的 -vnc 参数解析 VNC 端口（显示号 + 5900）。
+func pveVNCPort(ctx context.Context, vmid int) int {
+	out, err := runPVE(ctx, "qm", "showcmd", strconv.Itoa(vmid))
+	if err != nil {
+		return 0
+	}
+	return parseVNCPort(out)
+}
+
+// parseVNCPort 解析 QEMU 命令行里的 "-vnc 0.0.0.0:102,password=on"。
+func parseVNCPort(cmdline string) int {
+	fields := strings.Fields(cmdline)
+	for i, f := range fields {
+		if f != "-vnc" || i+1 >= len(fields) {
+			continue
+		}
+		spec := fields[i+1]
+		idx := strings.LastIndex(spec, ":")
+		if idx < 0 {
+			continue
+		}
+		numPart := strings.SplitN(spec[idx+1:], ",", 2)[0]
+		n, err := strconv.Atoi(strings.TrimSpace(numPart))
+		if err != nil || n <= 0 {
+			continue
+		}
+		if n < 5900 {
+			n += 5900
+		}
+		return n
+	}
+	return 0
+}
+
+// pveAgentPing 通过 PVE 的 qm agent 判断 guest 内 qemu-guest-agent 是否在运行。
+func pveAgentPing(ctx context.Context, vmid int) bool {
+	cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	_, err := runPVE(cctx, "qm", "agent", strconv.Itoa(vmid), "ping")
+	return err == nil
+}
+
+// pveAgentOSInfo 通过 qm agent 读取 guest 的操作系统名称。
+func pveAgentOSInfo(ctx context.Context, vmid int) (string, string) {
+	cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	out, err := runPVE(cctx, "qm", "agent", strconv.Itoa(vmid), "get-osinfo")
+	if err != nil {
+		return "", ""
+	}
+	return parseOSInfo(out)
+}
+
+// pveAgentIP 通过 qm agent 读取 guest 的 IPv4 地址。
+func pveAgentIP(ctx context.Context, vmid int) string {
+	cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	out, err := runPVE(cctx, "qm", "agent", strconv.Itoa(vmid), "network-get-interfaces")
+	if err != nil {
+		return ""
+	}
+	return parseAgentIP(out)
+}
+
+// agentIface 是 guest-get 网络接口返回的一层结构。
+type agentIface struct {
+	Name        string `json:"name"`
+	IPAddresses []struct {
+		Type    string `json:"ip-address-type"`
+		Address string `json:"ip-address"`
+	} `json:"ip-addresses"`
+}
+
+// parseAgentIP 解析 network-get-interfaces 的返回（兼容裸数组与 {"return":[...]} 两种写法）。
+func parseAgentIP(raw string) string {
+	var arr []agentIface
+	if json.Unmarshal([]byte(raw), &arr) != nil {
+		var wrap struct {
+			Return []agentIface `json:"return"`
+		}
+		if json.Unmarshal([]byte(raw), &wrap) != nil {
+			return ""
+		}
+		arr = wrap.Return
+	}
+	for _, it := range arr {
+		if it.Name == "lo" {
+			continue
+		}
+		for _, a := range it.IPAddresses {
+			if !strings.EqualFold(a.Type, "ipv4") {
+				continue
+			}
+			ip := strings.TrimSpace(a.Address)
+			if ip == "" || strings.HasPrefix(ip, "127.") || strings.HasPrefix(ip, "169.254.") {
+				continue
+			}
+			return ip
+		}
+	}
+	return ""
+}
+
+// pveActionCmd 把统一操作名映射到 qm 子命令。
+var pveActionCmd = map[string]string{
+	"start":    "start",
+	"shutdown": "shutdown",
+	"reboot":   "reboot",
+	"destroy":  "stop", // 强制关机
+	"reset":    "reset",
+	"suspend":  "suspend",
+	"resume":   "resume",
+}
+
+// runPVEAction 在 PVE 节点上用 qm 执行虚机操作。
+func runPVEAction(parent context.Context, vmid int, action string) (int, string) {
+	cmd, ok := pveActionCmd[action]
+	if !ok {
+		return -1, "PVE 不支持的操作: " + action
+	}
+	ctx, cancel := context.WithTimeout(parent, 120*time.Second)
+	defer cancel()
+	out, err := runPVE(ctx, "qm", cmd, strconv.Itoa(vmid))
+	code := 0
+	msg := strings.TrimSpace(out)
+	if err != nil {
+		code = 1
+		msg = err.Error()
+	}
+	return code, msg
+}
+
+// pveVMState 查询单台虚机的当前状态（running / stopped）。
+func pveVMState(ctx context.Context, vmid int) string {
+	out, err := runPVE(ctx, "qm", "status", strconv.Itoa(vmid))
+	if err != nil {
+		return ""
+	}
+	kv := parseQMConfig(out)
+	if st := strings.ToLower(strings.TrimSpace(kv["status"])); st != "" {
+		return st
+	}
+	return ""
+}
+
+// pveVMIDByName 按名称反查 vmid（兼容旧记录没有 ext_id 的情况）。
+func pveVMIDByName(ctx context.Context, name string) int {
+	out, err := runPVE(ctx, "qm", "list")
+	if err != nil {
+		return 0
+	}
+	for _, item := range parseQMList(out) {
+		if item.Name == name {
+			return item.VMID
+		}
+	}
+	return 0
+}
+
+// resolvePVEVMID 依次用 vmid、名称定位虚机。
+func resolvePVEVMID(ctx context.Context, id, name string) (int, error) {
+	if n, err := strconv.Atoi(strings.TrimSpace(id)); err == nil && n > 0 {
+		return n, nil
+	}
+	if name != "" {
+		if n := pveVMIDByName(ctx, name); n > 0 {
+			return n, nil
+		}
+	}
+	return 0, fmt.Errorf("无法定位 PVE 虚机（缺少 vmid）: %s", name)
+}
+
+// pveDeleteVM 删除 PVE 虚机；removeDisks=true 时连同未引用的磁盘一起删除。
+func pveDeleteVM(parent context.Context, vmid int, removeDisks bool) protocol.VMDeleteResp {
+	ctx, cancel := context.WithTimeout(parent, 180*time.Second)
+	defer cancel()
+	args := []string{"destroy", strconv.Itoa(vmid)}
+	if removeDisks {
+		args = append(args, "--destroy-unreferenced-disks", "1", "--purge", "1")
+	}
+	out, err := runPVE(ctx, "qm", args...)
+	resp := protocol.VMDeleteResp{Output: strings.TrimSpace(out)}
+	if err != nil {
+		resp.ExitCode = 1
+		resp.Output = err.Error()
+	}
+	return resp
+}
+
+// pveQGA 处理 PVE 节点上的 qemu-guest-agent 检查 / 启用。
+func pveQGA(ctx context.Context, req protocol.QGAReq) protocol.QGAResp {
+	vmid, err := resolvePVEVMID(ctx, req.ID, req.Name)
+	if err != nil {
+		return protocol.QGAResp{ExitCode: 1, Output: err.Error()}
+	}
+	vmidStr := strconv.Itoa(vmid)
+	configured := false
+	if out, cerr := runPVE(ctx, "qm", "config", vmidStr); cerr == nil {
+		configured = pveAgentEnabled(parseQMConfig(out)["agent"])
+	}
+	running := pveAgentPing(ctx, vmid)
+
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "install":
+		out, serr := runPVE(ctx, "qm", "set", vmidStr, "--agent", "enabled=1")
+		resp := protocol.QGAResp{
+			Configured: true,
+			Running:    running,
+			Output:     strings.TrimSpace(out),
+			Hint:       "已在 PVE 侧启用 qemu-guest-agent 通道，请在 guest 内安装并启动 qemu-guest-agent 服务",
+		}
+		if serr != nil {
+			resp.ExitCode = 1
+			resp.Output = serr.Error()
+		}
+		return resp
+	case "enable-rdp", "rdp":
+		return protocol.QGAResp{
+			Configured: configured,
+			Running:    running,
+			ExitCode:   1,
+			Hint:       "PVE 节点暂不支持一键开启 RDP，请在 guest 内自行配置远程桌面",
+			Output:     "unsupported on pve",
+		}
+	case "osinfo", "os":
+		resp := protocol.QGAResp{Configured: configured, Running: running}
+		if running {
+			resp.OSInfo, resp.OSFamily = pveAgentOSInfo(ctx, vmid)
+			if resp.OSInfo == "" {
+				resp.Hint = "qm agent get-osinfo 没有返回内容，guest 内的 qemu-guest-agent 可能版本过旧"
+			}
+		} else {
+			resp.Hint = "guest 内 qemu-guest-agent 未运行，无法探测系统信息"
+		}
+		return resp
+	default:
+		return protocol.QGAResp{Configured: configured, Running: running, Output: "pve vmid=" + vmidStr}
+	}
+}
+
+// pveRunningCount 统计 PVE 上运行中的虚机数量。
+func pveRunningCount(ctx context.Context) int {
+	out, err := runPVE(ctx, "qm", "list")
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, item := range parseQMList(out) {
+		if item.Status == "running" {
+			n++
+		}
+	}
+	return n
+}
+
+/* ---------------- PVE 存储 ---------------- */
+
+// pveStorageStat 是 `pvesm status` 的一行。
+type pveStorageStat struct {
+	Name    string
+	Type    string
+	Status  string
+	TotalGB int64
+	UsedGB  int64
+	AvailGB int64
+}
+
+// pveStorageCfg 是 /etc/pve/storage.cfg 里一个存储的补充信息。
+type pveStorageCfg struct {
+	Type     string
+	Path     string
+	VGName   string
+	ThinPool string
+}
+
+// parsePVESMStatus 解析 `pvesm status`（跳过表头行）。
+func parsePVESMStatus(out string) []pveStorageStat {
+	var list []pveStorageStat
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 {
+			continue
+		}
+		total, errT := strconv.ParseInt(f[3], 10, 64)
+		used, errU := strconv.ParseInt(f[4], 10, 64)
+		avail, errA := strconv.ParseInt(f[5], 10, 64)
+		if errT != nil || errU != nil || errA != nil {
+			continue // 表头：Name Type Status Total Used Available %
+		}
+		list = append(list, pveStorageStat{
+			Name: f[0], Type: f[1], Status: strings.ToLower(f[2]),
+			TotalGB: total / (1 << 30), UsedGB: used / (1 << 30), AvailGB: avail / (1 << 30),
+		})
+	}
+	return list
+}
+
+// parseStorageCfg 解析 /etc/pve/storage.cfg（段头 "type: name"，属性行以缩进开头）。
+func parseStorageCfg(text string) map[string]pveStorageCfg {
+	out := make(map[string]pveStorageCfg, 8)
+	cur := ""
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, " ") {
+			idx := strings.Index(line, ":")
+			if idx <= 0 {
+				cur = ""
+				continue
+			}
+			typ := strings.TrimSpace(line[:idx])
+			name := strings.TrimSpace(line[idx+1:])
+			out[name] = pveStorageCfg{Type: typ}
+			cur = name
+			continue
+		}
+		if cur == "" {
+			continue
+		}
+		f := strings.SplitN(strings.TrimSpace(line), " ", 2)
+		if len(f) != 2 {
+			continue
+		}
+		c := out[cur]
+		switch f[0] {
+		case "path":
+			c.Path = strings.TrimSpace(f[1])
+		case "vgname":
+			c.VGName = strings.TrimSpace(f[1])
+		case "thinpool":
+			c.ThinPool = strings.TrimSpace(f[1])
+		}
+		out[cur] = c
+	}
+	return out
+}
+
+// pvePools 用 pvesm 采集 PVE 存储，并结合 storage.cfg 补上路径 / 卷组。
+func pvePools(ctx context.Context) []protocol.Pool {
+	out, err := runPVE(ctx, "pvesm", "status")
+	if err != nil {
+		return nil
+	}
+	stats := parsePVESMStatus(out)
+	if len(stats) == 0 {
+		return nil
+	}
+	cfgs := map[string]pveStorageCfg{}
+	if b, rerr := os.ReadFile("/etc/pve/storage.cfg"); rerr == nil {
+		cfgs = parseStorageCfg(string(b))
+	}
+	pools := make([]protocol.Pool, 0, len(stats))
+	for _, s := range stats {
+		p := protocol.Pool{
+			Name: s.Name, Type: s.Type, State: s.Status, Managed: true,
+			CapacityGB: s.TotalGB, AllocGB: s.UsedGB, AvailGB: s.AvailGB,
+		}
+		if c, ok := cfgs[s.Name]; ok {
+			p.Target = c.Path
+			if c.VGName != "" {
+				p.Source = c.VGName
+				if c.ThinPool != "" {
+					p.Source += "/" + c.ThinPool
+				}
+			}
+		}
+		pools = append(pools, p)
+	}
+	return pools
+}
+
+// atoiOr 解析整数，失败时返回默认值。
+func atoiOr(s string, def int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}

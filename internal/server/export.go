@@ -14,6 +14,7 @@ type vmConnectionExport struct {
 	NodeName string `json:"node_name"`
 	Name     string `json:"name"`
 	UUID     string `json:"uuid"`
+	ExtID    string `json:"ext_id,omitempty"`
 	State    string `json:"state"`
 	IP       string `json:"ip,omitempty"`
 	OS       string `json:"os,omitempty"`
@@ -97,6 +98,7 @@ func (s *Server) handleExportVMConnections(w http.ResponseWriter, r *http.Reques
 			NodeName: nodeName[v.NodeID],
 			Name:     v.Name,
 			UUID:     v.UUID,
+			ExtID:    v.ExtID,
 			State:    v.State,
 			IP:       v.IP,
 			OS:       v.OS,

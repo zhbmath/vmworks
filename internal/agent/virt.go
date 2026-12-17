@@ -1017,19 +1017,23 @@ func qgaOSInfo(ctx context.Context, name string, timeout time.Duration) (string,
 
 // parseOSInfo 解析 guest-get-osinfo 的返回，得到展示用的系统名称与类别（linux / windows）。
 func parseOSInfo(raw string) (string, string) {
-	var rep struct {
-		Return struct {
-			ID         string `json:"id"`
-			Name       string `json:"name"`
-			PrettyName string `json:"pretty-name"`
-			Version    string `json:"version"`
-			VersionID  string `json:"version-id"`
-		} `json:"return"`
+	// virsh qemu-agent-command 返回 {"return":{...}}，PVE 的 qm agent 直接返回 {...}，两种都要兼容。
+	type osInfo = struct {
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		PrettyName string `json:"pretty-name"`
+		Version    string `json:"version"`
+		VersionID  string `json:"version-id"`
 	}
-	if json.Unmarshal([]byte(raw), &rep) != nil {
+	var rep struct {
+		Return *osInfo `json:"return"`
+	}
+	var r osInfo
+	if err := json.Unmarshal([]byte(raw), &rep); err == nil && rep.Return != nil {
+		r = *rep.Return
+	} else if err := json.Unmarshal([]byte(raw), &r); err != nil {
 		return "", ""
 	}
-	r := rep.Return
 	low := strings.ToLower(strings.TrimSpace(r.ID + " " + r.Name + " " + r.PrettyName))
 	family := "linux"
 	if r.ID == "mswindows" || strings.Contains(low, "windows") {

@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS vms (
 	node_id      TEXT NOT NULL,
 	name         TEXT NOT NULL,
 	uuid         TEXT NOT NULL DEFAULT '',
+	ext_id       TEXT NOT NULL DEFAULT '',
 	state        TEXT NOT NULL DEFAULT '',
 	vcpus        INTEGER NOT NULL DEFAULT 0,
 	memory_mb    INTEGER NOT NULL DEFAULT 0,
@@ -169,11 +170,13 @@ type Node struct {
 
 // VM 是虚拟机记录。
 type VM struct {
-	ID         string `json:"id"`
-	NodeID     string `json:"node_id"`
-	NodeName   string `json:"node_name,omitempty"`
-	Name       string `json:"name"`
-	UUID       string `json:"uuid"`
+	ID       string `json:"id"`
+	NodeID   string `json:"node_id"`
+	NodeName string `json:"node_name,omitempty"`
+	Name     string `json:"name"`
+	UUID     string `json:"uuid"`
+	// ExtID 是平台侧原生 ID（PVE 为 vmid），用于下发 qm 等平台命令。
+	ExtID      string `json:"ext_id,omitempty"`
 	State      string `json:"state"`
 	VCPUs      int    `json:"vcpus"`
 	MemoryMB   int64  `json:"memory_mb"`
@@ -261,6 +264,7 @@ func Open(path string) (*Store, error) {
 // migrate 为老版本数据库补齐新增列（SQLite 没有 IF NOT EXISTS 列语法）。
 func migrate(db *sql.DB) error {
 	cols := []struct{ name, typ string }{
+		{"ext_id", "TEXT NOT NULL DEFAULT ''"},
 		{"ssh_host", "TEXT NOT NULL DEFAULT ''"},
 		{"ssh_password", "TEXT NOT NULL DEFAULT ''"},
 		{"vnc_user", "TEXT NOT NULL DEFAULT ''"},
@@ -549,7 +553,7 @@ func (s *Store) MarkOffline(before int64) (int64, error) {
 
 /* ---------------- 虚拟机 ---------------- */
 
-const vmColumns = `id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,
+const vmColumns = `id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,
 	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,
 	ssh_host,ssh_password,vnc_user,vnc_host,vnc_password,spice_user,spice_host,spice_password,
 	rdp_host,rdp_user,rdp_password,rustdesk_host,rustdesk_port,rustdesk_password,
@@ -559,7 +563,7 @@ func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	v := &VM{}
 	var autostart, qga, qgaRunning int
 	var disks, hostdevs string
-	err := sc.Scan(&v.ID, &v.NodeID, &v.Name, &v.UUID, &v.State, &v.VCPUs, &v.MemoryMB, &v.IP,
+	err := sc.Scan(&v.ID, &v.NodeID, &v.Name, &v.UUID, &v.ExtID, &v.State, &v.VCPUs, &v.MemoryMB, &v.IP,
 		&v.VNCPort, &v.OS, &autostart, &v.SSHUser, &v.SSHPort, &v.RDPPort, &v.SpicePort,
 		&v.RustdeskID, &v.SSHHost, &v.SSHPass, &v.VNCUser, &v.VNCHost, &v.VNCPass,
 		&v.SpiceUser, &v.SpiceHost, &v.SpicePass,
@@ -589,10 +593,10 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 	for _, v := range vms {
 		id := VMID(nodeID, v.Name)
 		keep[id] = true
-		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,qga,qga_running,disks,hostdevs,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,qga,qga_running,disks,hostdevs,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET
-				uuid=excluded.uuid, state=excluded.state, vcpus=excluded.vcpus,
+				uuid=excluded.uuid, ext_id=excluded.ext_id, state=excluded.state, vcpus=excluded.vcpus,
 				memory_mb=excluded.memory_mb,
 				ip=CASE WHEN excluded.ip<>'' THEN excluded.ip ELSE vms.ip END,
 				-- VNC 端口：agent 只在用户未手工指定时填充
@@ -602,7 +606,7 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 				autostart=excluded.autostart, qga=excluded.qga, qga_running=excluded.qga_running,
 				disks=excluded.disks, hostdevs=excluded.hostdevs,
 				updated_at=excluded.updated_at`,
-			id, nodeID, v.Name, v.UUID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS,
+			id, nodeID, v.Name, v.UUID, v.ExtID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS,
 			boolInt(v.Autostart), boolInt(v.QGA), boolInt(v.QGARunning), encodeStrings(v.Disks),
 			encodeHostDevs(v.HostDevs), ts)
 		if err != nil {

@@ -414,7 +414,7 @@ func (s *Server) agentControl(c *hub.Conn, f hub.Frame) {
 			return
 		}
 		c.SetVersion(h.AgentVersion, h.Hostname)
-		_ = s.st.UpdateNodeHost(c.NodeID, h.HostInfo, "")
+		_ = s.st.UpdateNodeHost(c.NodeID, h.HostInfo, h.Platform)
 		_ = c.Send(protocol.TypeWelcome, "", map[string]any{
 			"server_version": s.cfg.Version,
 			"interval_sec":   15,

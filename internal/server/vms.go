@@ -117,7 +117,7 @@ func (s *Server) handleVMAction(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 150*time.Second)
 	defer cancel()
-	frame, err := c.Call(ctx, protocol.TypeVMAction, protocol.VMAction{Name: vm.Name, Action: req.Action}, 140*time.Second)
+	frame, err := c.Call(ctx, protocol.TypeVMAction, protocol.VMAction{Name: vm.Name, ID: vm.ExtID, Action: req.Action}, 140*time.Second)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "操作失败: %v", err)
 		return
@@ -205,7 +205,7 @@ func (s *Server) handleDeleteVM(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 190*time.Second)
 	defer cancel()
 	frame, err := c.Call(ctx, protocol.TypeVMDelete,
-		protocol.VMDeleteReq{Name: vm.Name, RemoveDisks: req.RemoveDisks, Force: req.Force}, 180*time.Second)
+		protocol.VMDeleteReq{Name: vm.Name, ID: vm.ExtID, RemoveDisks: req.RemoveDisks, Force: req.Force}, 180*time.Second)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "删除失败: %v", err)
 		return
@@ -281,6 +281,7 @@ func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
 	frame, err := c.Call(ctx, protocol.TypeVMQGA, protocol.QGAReq{
 		Action: action,
 		Name:   vm.Name,
+		ID:     vm.ExtID,
 		OSType: req.OSType,
 		ISO:    req.ISO,
 		Attach: req.Attach,

@@ -21,8 +21,8 @@ func hasBinary(name string) bool {
 	return err == nil
 }
 
-// collectHost 采集主机信息。
-func collectHost(version string) protocol.HostInfo {
+// collectHost 采集主机信息；platform 是启动时探测到的虚拟化平台（pve / libvirt / none）。
+func collectHost(version, platform string) protocol.HostInfo {
 	hn, _ := os.Hostname()
 	h := protocol.HostInfo{
 		Hostname:     hn,
@@ -32,8 +32,12 @@ func collectHost(version string) protocol.HostInfo {
 		AgentVersion: version,
 		Kernel:       kernelVersion(),
 		MemTotalMB:   memTotalMB(),
+		Platform:     platform,
 	}
 	total, free := diskUsage("/var/lib/libvirt")
+	if platform == platformPVE {
+		total, free = diskUsage("/var/lib/vz")
+	}
 	if total == 0 {
 		total, free = diskUsage("/")
 	}
@@ -47,8 +51,12 @@ func collectHost(version string) protocol.HostInfo {
 }
 
 // collectHeartbeat 采集心跳数据。
-func collectHeartbeat() protocol.Heartbeat {
-	_, free := diskUsage("/var/lib/libvirt")
+func collectHeartbeat(platform string) protocol.Heartbeat {
+	dir := "/var/lib/libvirt"
+	if platform == platformPVE {
+		dir = "/var/lib/vz"
+	}
+	_, free := diskUsage(dir)
 	if free == 0 {
 		_, free = diskUsage("/")
 	}
@@ -59,30 +67,42 @@ func collectHeartbeat() protocol.Heartbeat {
 		MemUsedMB:  memUsedMB(),
 		MemTotalMB: memTotalMB(),
 		DiskFreeGB: free,
-		VMsRunning: runningVMCount(),
+		VMsRunning: runningVMCount(platform),
 	}
 }
 
-// collectInventory 采集完整清单。
-func collectInventory(ctx context.Context, version string) protocol.Inventory {
-	host := collectHost(version)
-	inv := protocol.Inventory{TS: time.Now().Unix(), Host: host}
-	if host.Libvirt {
+// collectInventory 采集完整清单。PVE 节点走 qm 工具栈，其余沿用 libvirt / virsh。
+func collectInventory(ctx context.Context, platform, version string) protocol.Inventory {
+	host := collectHost(version, platform)
+	inv := protocol.Inventory{TS: time.Now().Unix(), Host: host, Hypervisor: platform}
+	switch platform {
+	case platformPVE:
+		vms, err := listPVEVMs(ctx)
+		if err != nil {
+			inv.Hypervisor = "error"
+			inv.Error = err.Error()
+		} else {
+			inv.VMs = vms
+		}
+	case platformLibvirt:
 		vms, err := listVMs(ctx)
 		if err != nil {
 			inv.Hypervisor = "error"
 			inv.Error = err.Error()
 		} else {
-			inv.Hypervisor = "libvirt"
 			inv.VMs = vms
 		}
-	} else {
-		inv.Hypervisor = "none"
 	}
-	// 网络与存储即使在 libvirt 不可用时也照常探测（纯内核网桥 / 本地目录 / LVM / NFS）
+	// 网络与存储即使在虚拟化平台不可用时也照常探测（纯内核网桥 / 本地目录 / LVM / NFS）
 	inv.Ifaces = collectIfaces(ctx, vmNetOwner(ctx, inv.VMs))
 	inv.Bridges = collectBridges(ctx, inv.VMs, inv.Ifaces)
-	inv.Pools = append(stdPools(ctx), collectPools(ctx)...)
+	// PVE 的存储由 pvesm 管理；采集失败时退回通用探测
+	if platform == platformPVE {
+		inv.Pools = pvePools(ctx)
+	}
+	if len(inv.Pools) == 0 {
+		inv.Pools = append(stdPools(ctx), collectPools(ctx)...)
+	}
 	return inv
 }
 
@@ -233,7 +253,12 @@ func vmState(ctx context.Context, name string) string {
 	return parseKV(info)["State"]
 }
 
-func runningVMCount() int {
+func runningVMCount(platform string) int {
+	if platform == platformPVE {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		return pveRunningCount(ctx)
+	}
 	if !hasBinary("virsh") {
 		return 0
 	}

@@ -213,6 +213,21 @@ ws(s)://<server>/api/vms/<vm-id>/tunnel?proto=vnc&host=<ip>&port=5900
 - **Agent**: Linux (amd64/arm64, KVM/libvirt); Windows and macOS run but host-level only.
 - The server embeds `linux/amd64` and `linux/arm64` agents; other platforms are available from Releases.
 
+### Multi-platform onboarding: Proxmox VE
+
+On startup the agent detects which virtualization stack the host runs and reports it as the node type:
+
+| Node type | Detected when | Inventory source |
+| --- | --- | --- |
+| `pve` | `qm` exists and `/etc/pve` is available | `qm list` / `qm config` / `qm agent` / `qm showcmd`; storage via `pvesm status` + `/etc/pve/storage.cfg` |
+| `libvirt` | `virsh` exists | existing `virsh` + `dumpxml` pipeline |
+| `none` | neither | host-level monitoring only (CPU / memory / disk / network) |
+
+For PVE nodes the console marks the node with a `PVE` badge (tree, node list, node summary, VM summary) and shows
+`#vmid` next to each VM. VMs, states, vCPU / memory, disks, bridges, `onboot`, qemu-guest-agent state plus guest IP / OS
+are collected automatically. Start / shutdown / reboot / stop / delete are routed through `qm`; create VMs in PVE itself
+and vmworks will pick them up.
+
 ## Commands
 
 ```bash

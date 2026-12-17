@@ -53,6 +53,8 @@ type Agent struct {
 	cfg      Config
 	log      *log.Logger
 	hostname string
+	// plat 是启动时探测到的虚拟化平台：pve / libvirt / none。
+	plat string
 
 	mu            sync.Mutex // 保护 serverVersion
 	serverVersion string
@@ -74,7 +76,23 @@ func New(cfg Config) *Agent {
 	if cfg.Name == "" {
 		cfg.Name = hn
 	}
-	return &Agent{cfg: cfg, log: lg, hostname: hn}
+	a := &Agent{cfg: cfg, log: lg, hostname: hn}
+	// 启动时先探测宿主机用的是哪套虚拟化工具栈（PVE / 原生 libvirt / 无）
+	a.plat = detectPlatform()
+	if a.plat != platformNone {
+		a.log.Printf("检测到虚拟化平台: %s", a.plat)
+	} else {
+		a.log.Printf("未检测到虚拟化平台（仅主机监控）")
+	}
+	return a
+}
+
+// platform 返回启动时探测到的虚拟化平台。
+func (a *Agent) platform() string {
+	if a.plat == "" {
+		return platformNone
+	}
+	return a.plat
 }
 
 // Run 启动 agent。ListenAddr 非空时进入被动监听模式（由服务端连入），
@@ -242,7 +260,7 @@ func (a *Agent) session(ctx context.Context, ws *websocket.Conn) error {
 	defer s.cleanup()
 
 	s.send(protocol.TypeHello, "", protocol.Hello{
-		HostInfo:  collectHost(a.cfg.Version),
+		HostInfo:  collectHost(a.cfg.Version, a.platform()),
 		AgentName: a.cfg.Name,
 	})
 	go s.loop(ctx)
@@ -350,7 +368,7 @@ func (s *session) loop(ctx context.Context) {
 		case <-s.closed:
 			return
 		case <-hb.C:
-			s.send(protocol.TypeHeartbeat, "", collectHeartbeat())
+			s.send(protocol.TypeHeartbeat, "", collectHeartbeat(s.a.platform()))
 		case <-inv.C:
 			s.sendInventory(ctx, "")
 		case <-upd.C:
@@ -442,7 +460,7 @@ func (s *session) handle(ctx context.Context, m protocol.Message) {
 }
 
 func (s *session) sendInventory(ctx context.Context, id string) {
-	inv := collectInventory(ctx, s.a.cfg.Version)
+	inv := collectInventory(ctx, s.a.platform(), s.a.cfg.Version)
 	s.send(protocol.TypeInventory, id, inv)
 }
 
@@ -493,6 +511,22 @@ func (s *session) runVMAction(ctx context.Context, id string, req protocol.VMAct
 		s.sendErr(id, "不支持的操作: %s", req.Action)
 		return
 	}
+	// PVE 节点：用 qm 工具栈操作，需要 vmid（ExtID）
+	if s.a.platform() == platformPVE {
+		vmid, err := resolvePVEVMID(ctx, req.ID, req.Name)
+		if err != nil {
+			s.sendErr(id, "%v", err)
+			return
+		}
+		code, msg := runPVEAction(ctx, vmid, action)
+		s.send(protocol.TypeVMActionResp, id, protocol.VMActionResp{
+			ExitCode: code,
+			Output:   truncate(msg, maxOutputBytes),
+			State:    pveVMState(ctx, vmid),
+		})
+		s.sendInventory(ctx, "")
+		return
+	}
 	if strings.TrimSpace(req.Name) == "" {
 		s.sendErr(id, "虚机名不能为空")
 		return
@@ -522,6 +556,13 @@ func (s *session) runVMAction(ctx context.Context, id string, req protocol.VMAct
 
 // runVMCreate 在节点上创建一台虚拟机。
 func (s *session) runVMCreate(ctx context.Context, id string, req protocol.VMCreateReq) {
+	if s.a.platform() == platformPVE {
+		s.send(protocol.TypeVMCreateResp, id, protocol.VMCreateResp{
+			ExitCode: 1,
+			Output:   "PVE 节点请在 PVE 中创建虚机（vmworks 会自动纳管），暂不支持在控制台直接创建",
+		})
+		return
+	}
 	resp := createVM(ctx, req)
 	s.send(protocol.TypeVMCreateResp, id, resp)
 	s.sendInventory(ctx, "")
@@ -529,6 +570,17 @@ func (s *session) runVMCreate(ctx context.Context, id string, req protocol.VMCre
 
 // runVMDelete 删除虚拟机（可选连同磁盘一起删除）。
 func (s *session) runVMDelete(ctx context.Context, id string, req protocol.VMDeleteReq) {
+	if s.a.platform() == platformPVE {
+		vmid, err := resolvePVEVMID(ctx, req.ID, req.Name)
+		if err != nil {
+			s.sendErr(id, "%v", err)
+			return
+		}
+		resp := pveDeleteVM(ctx, vmid, req.RemoveDisks)
+		s.send(protocol.TypeVMDeleteResp, id, resp)
+		s.sendInventory(ctx, "")
+		return
+	}
 	resp := deleteVM(ctx, req)
 	s.send(protocol.TypeVMDeleteResp, id, resp)
 	s.sendInventory(ctx, "")
@@ -537,6 +589,13 @@ func (s *session) runVMDelete(ctx context.Context, id string, req protocol.VMDel
 // runVMQGA 检查 / 安装 qemu-guest-agent，或在 guest 内开启 RDP。
 func (s *session) runVMQGA(ctx context.Context, id string, req protocol.QGAReq) {
 	action := strings.ToLower(strings.TrimSpace(req.Action))
+	// PVE 节点：通过 qm agent 与 qm set 操作
+	if s.a.platform() == platformPVE {
+		resp := pveQGA(ctx, req)
+		s.send(protocol.TypeVMQGAResp, id, resp)
+		s.sendInventory(ctx, "")
+		return
+	}
 	var resp protocol.QGAResp
 	switch action {
 	case "install":

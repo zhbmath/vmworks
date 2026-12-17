@@ -88,19 +88,21 @@ func (m *Message) Decode(v any) error {
 
 // HostInfo 描述节点主机信息。
 type HostInfo struct {
-	Hostname     string  `json:"hostname"`
-	OS           string  `json:"os"`
-	Arch         string  `json:"arch"`
-	Kernel       string  `json:"kernel"`
-	CPUCores     int     `json:"cpu_cores"`
-	MemTotalMB   int64   `json:"mem_total_mb"`
-	DiskTotalGB  int64   `json:"disk_total_gb"`
-	DiskFreeGB   int64   `json:"disk_free_gb"`
-	Load1        float64 `json:"load1"`
-	UptimeSec    int64   `json:"uptime_sec"`
-	Libvirt      bool    `json:"libvirt"`
-	KVM          bool    `json:"kvm"`
-	AgentVersion string  `json:"agent_version"`
+	Hostname    string  `json:"hostname"`
+	OS          string  `json:"os"`
+	Arch        string  `json:"arch"`
+	Kernel      string  `json:"kernel"`
+	CPUCores    int     `json:"cpu_cores"`
+	MemTotalMB  int64   `json:"mem_total_mb"`
+	DiskTotalGB int64   `json:"disk_total_gb"`
+	DiskFreeGB  int64   `json:"disk_free_gb"`
+	Load1       float64 `json:"load1"`
+	UptimeSec   int64   `json:"uptime_sec"`
+	Libvirt     bool    `json:"libvirt"`
+	KVM         bool    `json:"kvm"`
+	// Platform 是节点虚拟化平台类型：pve（Proxmox VE）/ libvirt（原生 virsh）/ none。
+	Platform     string `json:"platform,omitempty"`
+	AgentVersion string `json:"agent_version"`
 }
 
 // Hello 是 agent 建立连接后发送的第一条业务消息。
@@ -111,8 +113,10 @@ type Hello struct {
 
 // VM 是节点上的虚拟机快照。
 type VM struct {
-	Name       string    `json:"name"`
-	UUID       string    `json:"uuid"`
+	Name string `json:"name"`
+	UUID string `json:"uuid"`
+	// ExtID 是平台侧的原生 ID：PVE 为 vmid，libvirt 为空（用 UUID / 名称）。
+	ExtID      string    `json:"ext_id,omitempty"`
 	State      string    `json:"state"`
 	VCPUs      int       `json:"vcpus"`
 	MemoryMB   int64     `json:"memory_mb"`
@@ -231,6 +235,7 @@ type ExecResp struct {
 // VMAction 请求对虚拟机执行操作（start/shutdown/reboot/destroy/reset/suspend/resume）。
 type VMAction struct {
 	Name   string `json:"name"`
+	ID     string `json:"id,omitempty"` // 平台原生 ID（PVE 为 vmid）
 	Action string `json:"action"`
 }
 
@@ -269,6 +274,7 @@ type VMCreateResp struct {
 // VMDeleteReq 请求删除虚拟机；RemoveDisks=true 时连同磁盘文件一起删除。
 type VMDeleteReq struct {
 	Name        string `json:"name"`
+	ID          string `json:"id,omitempty"` // 平台原生 ID（PVE 为 vmid）
 	RemoveDisks bool   `json:"remove_disks"`
 	Force       bool   `json:"force"`
 }
@@ -284,6 +290,7 @@ type VMDeleteResp struct {
 type QGAReq struct {
 	Action string `json:"action"` // status / install
 	Name   string `json:"name"`
+	ID     string `json:"id,omitempty"`      // 平台原生 ID（PVE 为 vmid）
 	OSType string `json:"os_type,omitempty"` // linux / windows
 	Attach bool   `json:"attach,omitempty"`  // install 时是否自动附加 virtio-win ISO
 	ISO    string `json:"iso,omitempty"`
