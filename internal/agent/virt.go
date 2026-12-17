@@ -610,6 +610,12 @@ func createVM(parent context.Context, req protocol.VMCreateReq) protocol.VMCreat
 	if diskPath == "" {
 		dir := poolTarget(ctx, req.Pool)
 		if dir == "" {
+			// 未指定存储池时优先落到标准目录 /vms -> /data/vms
+			if _, err := os.Stat("/vms"); err == nil {
+				dir = "/vms"
+			}
+		}
+		if dir == "" {
 			dir = "/var/lib/libvirt/images"
 		}
 		diskPath = filepath.Join(dir, name+".qcow2")

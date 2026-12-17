@@ -174,6 +174,7 @@ type Pool struct {
 	CapacityGB int64    `json:"capacity_gb"`
 	AllocGB    int64    `json:"alloc_gb"`
 	AvailGB    int64    `json:"avail_gb"`
+	Note       string   `json:"note,omitempty"` // 备注（标准目录的就绪状态 / 错误原因）
 	Volumes    []Volume `json:"volumes,omitempty"`
 }
 

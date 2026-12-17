@@ -27,6 +27,7 @@
 | 开关机 | 开机 / 关机 / 重启 / 强制停止 / 暂停 / 恢复，均通过 agent 在宿主机执行 |
 | 虚机生命周期 | 创建虚拟机（virt-install，qcow2 + virtio + 指定网桥/ISO）、删除定义、销毁、彻底删除（连同 qcow2 磁盘文件） |
 | 存储模块 | 数据中心「存储」：libvirt 存储池（dir / logical / netfs / fs）+ 宿主机本地目录、LVM 卷组、NFS 挂载探测 |
+| 标准目录 | 节点接入后 agent 自动准备 `/vms` → `/data/vms`、`/iso` → `/data/iso`、`/img` → `/data/img` 三个标准目录，存储页展示各自容量 / 已用 / 剩余与系统盘用量；创建虚机默认把 qcow2 落到 `/vms` |
 | 网络模块 | 数据中心「网络」：libvirt 网络（virbr0 / NAT）与内核网桥（br0 等）探测，并列出挂在每个网桥上的虚拟机 |
 | Guest Agent | 探测虚机是否已配置 qemu-guest-agent 通道、guest 内是否在运行，并按 Linux / Windows 给出安装与配置流程 |
 | 一键开 RDP | 桌面版 Linux 虚机可通过 guest-agent 在 guest 内执行 `grdctl`，为用户生成 TLS 证书并开启 GNOME Remote Desktop（空密码、3389），无需 xrdp，直接 mstsc 连接，成功后自动写入虚机 RDP 连接参数 |

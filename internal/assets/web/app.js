@@ -603,7 +603,29 @@ function storageView() {
   if (!groups.length) return `<div class="empty">${esc(t('assets.empty'))}</div>`;
   const panels = groups
     .map((g) => {
-      const pools = g.pools || [];
+      const pools = (g.pools || []).filter((p) => p.type !== 'std');
+      const stds = (g.pools || []).filter((p) => p.type === 'std');
+      const node = state.nodes.find((n) => n.id === g.node_id) || {};
+      const stdRows = stds
+        .map((p) => {
+          const used = p.capacity_gb ? Math.min(100, Math.round((p.alloc_gb / p.capacity_gb) * 100)) : 0;
+          const ok = p.state === 'active';
+          return `<tr>
+            <td class="mono"><strong>${esc(p.target || '/' + p.name)}</strong></td>
+            <td>${stdRoleBadge(p.name)}</td>
+            <td class="mono small">${esc(p.source || '—')}</td>
+            <td>${ok ? `<span class="badge badge-running">${esc(t('std.ready'))}</span>` : `<span class="badge badge-offline">${esc(t('std.not_ready'))}</span>`}</td>
+            <td class="small nowrap">${fmtCap(p.capacity_gb)}</td>
+            <td class="small nowrap">${fmtCap(p.alloc_gb)} <span class="mute">(${used}%)</span></td>
+            <td class="small nowrap">${fmtCap(p.avail_gb)}</td>
+            <td class="small">${esc(p.note || '—')}</td>
+          </tr>`;
+        })
+        .join('');
+      const diskLine =
+        node.disk_gb || node.disk_free_gb
+          ? `<p class="hint" style="margin:0 0 8px">${esc(t('std.host_disk'))}: ${esc(fmtCap(node.disk_gb))} · ${esc(t('pool.avail'))} ${esc(fmtCap(node.disk_free_gb))}</p>`
+          : '';
       const rows = pools
         .map((p) => {
           const used = p.capacity_gb && p.alloc_gb ? Math.min(100, Math.round((p.alloc_gb / p.capacity_gb) * 100)) : 0;
@@ -628,6 +650,18 @@ function storageView() {
           <span class="small mute">${esc(t('assets.updated'))} ${esc(g.ts ? fmtAgo(g.ts) : '—')}</span>
         </div>
         ${assetsStaleHint(g)}
+        ${diskLine}
+        <div class="panel-head">${esc(t('std.title'))}<span class="mute small">${stds.length}</span></div>
+        ${
+          stds.length
+            ? `<div class="table-wrap"><table class="table"><thead><tr>
+                <th>${esc(t('std.dir'))}</th><th>${esc(t('std.role'))}</th><th>${esc(t('pool.source'))}</th>
+                <th>${esc(t('pool.state'))}</th><th>${esc(t('pool.capacity'))}</th>
+                <th>${esc(t('pool.used'))}</th><th>${esc(t('pool.avail'))}</th><th>${esc(t('std.note'))}</th>
+              </tr></thead><tbody>${stdRows}</tbody></table></div>`
+            : `<div class="empty">${esc(t('std.empty'))}</div>`
+        }
+        <div class="panel-head">${esc(t('pool.title'))}<span class="mute small">${pools.length}</span></div>
         ${
           pools.length
             ? `<div class="table-wrap"><table class="table"><thead><tr>
@@ -641,6 +675,12 @@ function storageView() {
     })
     .join('');
   return `<p class="hint" style="margin:0 0 10px">${esc(t('pool.hint'))}</p>${panels}`;
+}
+
+// stdRoleBadge 渲染标准目录的用途标签。
+function stdRoleBadge(name) {
+  const map = { vms: 'std.role_vms', iso: 'std.role_iso', img: 'std.role_img' };
+  return `<span class="badge badge-online">${esc(t(map[name] || 'std.role_other'))}</span>`;
 }
 
 // networkView 汇总所有节点的网桥，以及挂在网桥上的虚拟机。

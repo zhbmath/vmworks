@@ -82,7 +82,7 @@ func collectInventory(ctx context.Context, version string) protocol.Inventory {
 	// 网络与存储即使在 libvirt 不可用时也照常探测（纯内核网桥 / 本地目录 / LVM / NFS）
 	inv.Ifaces = collectIfaces(ctx, vmNetOwner(ctx, inv.VMs))
 	inv.Bridges = collectBridges(ctx, inv.VMs, inv.Ifaces)
-	inv.Pools = collectPools(ctx)
+	inv.Pools = append(stdPools(ctx), collectPools(ctx)...)
 	return inv
 }
 
