@@ -442,6 +442,8 @@ async function renderContent() {
     if (type === 'dc') html = dcView();
     else if (type === 'node') html = await nodeView();
     else if (type === 'vm') html = await vmView();
+    else if (type === 'storage') html = storageView();
+    else if (type === 'network') html = networkView();
     else html = settingsView();
     el.innerHTML = html;
   } catch (e) {
