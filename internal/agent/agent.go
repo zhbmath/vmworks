@@ -36,14 +36,16 @@ const (
 
 // Config 是 agent 运行参数。
 type Config struct {
-	ServerURL  string
-	Token      string
-	Name       string
-	Insecure   bool
-	Interval   time.Duration
-	ListenAddr string
-	Version    string
-	Logger     *log.Logger
+	ServerURL      string
+	Token          string
+	Name           string
+	Insecure       bool
+	Interval       time.Duration
+	ListenAddr     string
+	Version        string
+	AutoUpdate     bool          // 自动跟随服务端版本升级
+	UpdateInterval time.Duration // 版本复查间隔（默认 1 小时）
+	Logger         *log.Logger
 }
 
 // Agent 是节点代理。
@@ -51,6 +53,12 @@ type Agent struct {
 	cfg      Config
 	log      *log.Logger
 	hostname string
+
+	mu            sync.Mutex // 保护 serverVersion
+	serverVersion string
+	upMu          sync.Mutex // 串行化自动升级
+	lastUpgrade   time.Time
+	upTries       int
 }
 
 // New 创建 agent。
@@ -330,8 +338,10 @@ func (s *session) sendBinary(b []byte) {
 func (s *session) loop(ctx context.Context) {
 	hb := time.NewTicker(s.a.cfg.Interval)
 	inv := time.NewTicker(inventoryPeriod)
+	upd := time.NewTicker(s.a.updatePeriod())
 	defer hb.Stop()
 	defer inv.Stop()
+	defer upd.Stop()
 	s.sendInventory(ctx, "")
 	for {
 		select {
@@ -343,6 +353,8 @@ func (s *session) loop(ctx context.Context) {
 			s.send(protocol.TypeHeartbeat, "", collectHeartbeat())
 		case <-inv.C:
 			s.sendInventory(ctx, "")
+		case <-upd.C:
+			s.a.maybeUpgrade()
 		}
 	}
 }
@@ -350,7 +362,16 @@ func (s *session) loop(ctx context.Context) {
 func (s *session) handle(ctx context.Context, m protocol.Message) {
 	switch m.Type {
 	case protocol.TypeWelcome:
-		s.a.log.Printf("服务端已接受注册")
+		var w struct {
+			ServerVersion string `json:"server_version"`
+		}
+		_ = m.Decode(&w)
+		if w.ServerVersion != "" {
+			s.a.log.Printf("服务端已接受注册（服务端 %s / agent %s）", w.ServerVersion, s.a.cfg.Version)
+			s.a.checkServerVersion(w.ServerVersion)
+		} else {
+			s.a.log.Printf("服务端已接受注册")
+		}
 	case protocol.TypePing:
 		s.send(protocol.TypePong, m.ID, nil)
 	case protocol.TypeInventoryReq:

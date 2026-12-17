@@ -21,6 +21,7 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
 | Local install | `./vmworks --install --addr 192.168.0.1:8008` creates the admin account and registers the program as a system service (Windows SCM / Linux systemd) with auto-start |
 | One-line deploy | `bash <(curl -fsSL https://dl.vmworks.ai/install.sh)` (see `scripts/install.sh`) |
 | Node onboarding | Console generates a one-time join token → run one command on the host → the agent dials back |
+| Auto-upgrade | The agent compares versions on connect (and hourly), downloads the matching binary from `/dl/`, self-checks it, replaces itself and restarts (`--auto-update=false` to disable) |
 | VM inventory | Collects libvirt/KVM VMs (name, state, vCPU, memory, IP, VNC port, disk paths) via `virsh` |
 | Power actions | start / shutdown / reboot / destroy / suspend / resume, executed through the agent |
 | VM lifecycle | Create (virt-install, qcow2 + virtio + selected bridge/ISO), undefine, destroy, and delete-with-disks (removes the qcow2 files) |
