@@ -1026,11 +1026,12 @@ function netKindLabel(kind) {
   return t(map[kind] || 'net.kind_other');
 }
 
-// ifaceStateBadge 渲染接口的 UP / DOWN 状态。
+// ifaceStateBadge 渲染接口状态：UP 绿色，其余异常状态（DOWN / NO-CARRIER / UNKNOWN 等）浅黄警告。
 function ifaceStateBadge(state) {
-  const s = String(state || '').toUpperCase();
-  const cls = s === 'UP' ? 'badge-running' : s === 'DOWN' ? 'badge-stopped' : 'badge-offline';
-  return `<span class="badge ${cls}">${esc(s || '—')}</span>`;
+  const s = String(state || '').toUpperCase().trim();
+  if (!s) return `<span class="badge badge-offline">—</span>`;
+  if (s === 'UP') return `<span class="badge badge-running">UP</span>`;
+  return `<span class="badge badge-paused" title="${esc(t('net.state_warn_hint'))}">${esc(s)}</span>`;
 }
 
 // assetsStaleHint 节点在线却没有任何采集数据时，提示升级 agent。

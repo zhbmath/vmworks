@@ -8,6 +8,16 @@
 
 ---
 
+## v0.7.12 (2026-12-17)
+
+**修复 / 改进**
+- 虚机网卡 `vnetX` / `tapX` 状态不再误报 `UNKNOWN`：vnet 设备没有载体检测，operstate 恒为 unknown，
+  agent 改为读取 `/sys/class/net/<dev>/flags` 的 `IFF_UP` 位判定（sysfs 不可用时解析 `ip -o link` 的 flags）。
+- 网络接口状态配色：`UP` 绿色；`DOWN` / `NO-CARRIER` / `UNKNOWN` / `DORMANT` 等异常状态改为
+  **浅黄色警告**标签（悬停提示排查方向），无状态时灰色。
+
+---
+
 ## v0.7.11 (2026-12-17)
 
 **调整**

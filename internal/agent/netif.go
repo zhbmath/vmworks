@@ -43,6 +43,15 @@ func collectIfaces(ctx context.Context, owner map[string]string) []protocol.Ifac
 			}
 			it.Addrs = info.addrs
 		}
+		// vnet / tap 设备没有载体检测，operstate 与 `ip -br a` 都显示 UNKNOWN，
+		// 但内核 IFF_UP 位已置位（实际就是 UP），这里按 flags 纠正。
+		if st := strings.ToUpper(strings.TrimSpace(it.State)); st == "" || st == "UNKNOWN" {
+			if ifaceFlagUp(base) {
+				it.State = "UP"
+			} else {
+				it.State = "DOWN"
+			}
+		}
 		if vm := owner[name]; vm != "" {
 			it.VM = vm
 			it.Kind = "vnet"
@@ -115,6 +124,20 @@ func readSys(path string) string {
 	return strings.TrimSpace(string(b))
 }
 
+// ifaceFlagUp 读取 /sys/class/net/<name>/flags 的十六进制位掩码，判断 IFF_UP(0x1) 是否置位。
+func ifaceFlagUp(base string) bool {
+	raw := strings.ToLower(strings.TrimSpace(readSys(base + "/flags")))
+	raw = strings.TrimPrefix(raw, "0x")
+	if raw == "" {
+		return false
+	}
+	v, err := strconv.ParseInt(raw, 16, 64)
+	if err != nil {
+		return false
+	}
+	return v&0x1 != 0
+}
+
 type addrInfo struct {
 	state string
 	addrs []string
@@ -152,12 +175,53 @@ func ipBriefAddrs(ctx context.Context) map[string]addrInfo {
 	return out
 }
 
+// ipLinkUpFlags 解析 `ip -o link show`，返回接口是否置了 IFF_UP（区分 UP 与 LOWER_UP）。
+func ipLinkUpFlags(ctx context.Context) map[string]bool {
+	out := make(map[string]bool, 16)
+	if !hasBinary("ip") {
+		return out
+	}
+	octx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	raw, err := exec.CommandContext(octx, "ip", "-o", "link", "show").Output()
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		open := strings.IndexByte(line, '<')
+		end := strings.IndexByte(line, '>')
+		fields := strings.Fields(line)
+		if len(fields) < 2 || open < 0 || end < open {
+			continue
+		}
+		name := strings.TrimSuffix(fields[1], ":")
+		if i := strings.IndexByte(name, '@'); i > 0 {
+			name = name[:i]
+		}
+		for _, flag := range strings.Split(line[open+1:end], ",") {
+			if flag == "UP" {
+				out[name] = true
+				break
+			}
+		}
+	}
+	return out
+}
+
 // ifacesFromIP 在 sysfs 不可用时（容器 / 受限权限）只用 ip 命令兜底。
 func ifacesFromIP(ctx context.Context, owner map[string]string) []protocol.Iface {
 	infos := ipBriefAddrs(ctx)
+	up := ipLinkUpFlags(ctx)
 	out := make([]protocol.Iface, 0, len(infos))
 	for name, info := range infos {
 		it := protocol.Iface{Name: name, State: info.state, Addrs: info.addrs}
+		if st := strings.ToUpper(strings.TrimSpace(it.State)); st == "" || st == "UNKNOWN" {
+			if up[name] {
+				it.State = "UP"
+			} else {
+				it.State = "DOWN"
+			}
+		}
 		if name == "lo" {
 			it.Kind = "loopback"
 		} else if strings.HasPrefix(name, "vnet") {

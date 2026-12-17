@@ -43,3 +43,31 @@ func TestIfaceOrder(t *testing.T) {
 		t.Error("回环应排在最后")
 	}
 }
+
+// vnet / tap 的 operstate 常为 UNKNOWN，需要按 IFF_UP 位判断真实状态。
+func TestIfaceFlagUp(t *testing.T) {
+	root := t.TempDir()
+	up := filepath.Join(root, "vnet0")
+	if err := os.MkdirAll(up, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(up+"/flags", []byte("0x1003\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !ifaceFlagUp(up) {
+		t.Error("0x1003 含 IFF_UP，应判定为 UP")
+	}
+	down := filepath.Join(root, "vnet1")
+	if err := os.MkdirAll(down, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(down+"/flags", []byte("0x1002\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ifaceFlagUp(down) {
+		t.Error("0x1002 不含 IFF_UP，应判定为未 UP")
+	}
+	if ifaceFlagUp(filepath.Join(root, "missing")) {
+		t.Error("缺失 flags 文件时应返回 false")
+	}
+}
