@@ -111,18 +111,19 @@ type Hello struct {
 
 // VM 是节点上的虚拟机快照。
 type VM struct {
-	Name      string   `json:"name"`
-	UUID      string   `json:"uuid"`
-	State     string   `json:"state"`
-	VCPUs     int      `json:"vcpus"`
-	MemoryMB  int64    `json:"memory_mb"`
-	IP        string   `json:"ip"`
-	VNCPort   int      `json:"vnc_port"`
-	OS        string   `json:"os"`
-	Autostart bool     `json:"autostart"`
-	Disks     []string `json:"disks,omitempty"`    // 磁盘文件路径（不含光驱）
-	Networks  []string `json:"networks,omitempty"` // 挂载的网桥设备名或 libvirt 网络名
-	QGA       bool     `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
+	Name       string   `json:"name"`
+	UUID       string   `json:"uuid"`
+	State      string   `json:"state"`
+	VCPUs      int      `json:"vcpus"`
+	MemoryMB   int64    `json:"memory_mb"`
+	IP         string   `json:"ip"`
+	VNCPort    int      `json:"vnc_port"`
+	OS         string   `json:"os"`
+	Autostart  bool     `json:"autostart"`
+	Disks      []string `json:"disks,omitempty"`    // 磁盘文件路径（不含光驱）
+	Networks   []string `json:"networks,omitempty"` // 挂载的网桥设备名或 libvirt 网络名
+	QGA        bool     `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
+	QGARunning bool     `json:"qga_running"`        // guest 内 agent 是否真的在运行（guest-ping 通）
 }
 
 // Iface 是宿主机上的一个网络接口（网桥、物理网卡、vlan、vnet 等）。

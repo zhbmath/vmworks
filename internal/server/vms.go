@@ -327,6 +327,8 @@ func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("%s 为 %s 探测到系统：%s", s.clientName(r), vm.Name, resp.OSInfo))
 		}
 	}
+	// 记录 guest 内 agent 是否真的在运行，前端据此决定「安装 / 配置」按钮是否变灰
+	_ = s.st.SetVMQGARunning(vm.ID, resp.Running)
 	writeOK(w, resp)
 }
 

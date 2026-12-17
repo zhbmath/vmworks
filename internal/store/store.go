@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS vms (
 	rustdesk_password TEXT NOT NULL DEFAULT '',
 	notes        TEXT NOT NULL DEFAULT '',
 	qga          INTEGER NOT NULL DEFAULT 0,
+	qga_running  INTEGER NOT NULL DEFAULT 0,
 	disks        TEXT NOT NULL DEFAULT '',
 	updated_at   INTEGER NOT NULL
 );
@@ -200,6 +201,7 @@ type VM struct {
 	RustdeskPort int      `json:"rustdesk_port"`
 	RustdeskPass string   `json:"rustdesk_password"`
 	QGA          bool     `json:"qga"`
+	QGARunning   bool     `json:"qga_running"`
 	Disks        []string `json:"disks"`
 	Notes        string   `json:"notes"`
 	UpdatedAt    int64    `json:"updated_at"`
@@ -272,6 +274,7 @@ func migrate(db *sql.DB) error {
 		{"rustdesk_port", "INTEGER NOT NULL DEFAULT 0"},
 		{"rustdesk_password", "TEXT NOT NULL DEFAULT ''"},
 		{"qga", "INTEGER NOT NULL DEFAULT 0"},
+		{"qga_running", "INTEGER NOT NULL DEFAULT 0"},
 		{"disks", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range cols {
@@ -547,23 +550,24 @@ const vmColumns = `id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,aut
 	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,
 	ssh_host,ssh_password,vnc_user,vnc_host,vnc_password,spice_user,spice_host,spice_password,
 	rdp_host,rdp_user,rdp_password,rustdesk_host,rustdesk_port,rustdesk_password,
-	qga,disks,notes,updated_at`
+	qga,qga_running,disks,notes,updated_at`
 
 func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	v := &VM{}
-	var autostart, qga int
+	var autostart, qga, qgaRunning int
 	var disks string
 	err := sc.Scan(&v.ID, &v.NodeID, &v.Name, &v.UUID, &v.State, &v.VCPUs, &v.MemoryMB, &v.IP,
 		&v.VNCPort, &v.OS, &autostart, &v.SSHUser, &v.SSHPort, &v.RDPPort, &v.SpicePort,
 		&v.RustdeskID, &v.SSHHost, &v.SSHPass, &v.VNCUser, &v.VNCHost, &v.VNCPass,
 		&v.SpiceUser, &v.SpiceHost, &v.SpicePass,
 		&v.RDPHost, &v.RDPUser, &v.RDPPass, &v.RustdeskHost, &v.RustdeskPort, &v.RustdeskPass,
-		&qga, &disks, &v.Notes, &v.UpdatedAt)
+		&qga, &qgaRunning, &disks, &v.Notes, &v.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 	v.Autostart = autostart != 0
 	v.QGA = qga != 0
+	v.QGARunning = qgaRunning != 0
 	v.Disks = decodeStrings(disks)
 	return v, nil
 }
@@ -581,8 +585,8 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 	for _, v := range vms {
 		id := VMID(nodeID, v.Name)
 		keep[id] = true
-		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,qga,disks,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,qga,qga_running,disks,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET
 				uuid=excluded.uuid, state=excluded.state, vcpus=excluded.vcpus,
 				memory_mb=excluded.memory_mb,
@@ -591,10 +595,11 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 				vnc_port=CASE WHEN vms.vnc_port=0 THEN excluded.vnc_port ELSE vms.vnc_port END,
 				-- OS：仅在用户未填写时用 agent 探测到（qga osinfo）的值，避免覆盖手工配置
 				os=CASE WHEN vms.os='' THEN excluded.os ELSE vms.os END,
-				autostart=excluded.autostart, qga=excluded.qga, disks=excluded.disks,
+				autostart=excluded.autostart, qga=excluded.qga, qga_running=excluded.qga_running,
+				disks=excluded.disks,
 				updated_at=excluded.updated_at`,
 			id, nodeID, v.Name, v.UUID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS,
-			boolInt(v.Autostart), boolInt(v.QGA), encodeStrings(v.Disks), ts)
+			boolInt(v.Autostart), boolInt(v.QGA), boolInt(v.QGARunning), encodeStrings(v.Disks), ts)
 		if err != nil {
 			return err
 		}
@@ -687,6 +692,12 @@ type VMConnPatch struct {
 }
 
 // UpdateVMConn 更新虚拟机连接参数。
+// SetVMQGARunning 记录 guest 内 qemu-guest-agent 是否真的在运行（guest-ping 通）。
+func (s *Store) SetVMQGARunning(id string, running bool) error {
+	_, err := s.db.Exec(`UPDATE vms SET qga_running=? WHERE id=?`, boolInt(running), id)
+	return err
+}
+
 func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
 	cur, err := s.GetVM(id)
 	if err != nil {

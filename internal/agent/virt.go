@@ -846,6 +846,12 @@ func qgaStatus(ctx context.Context, name string) protocol.QGAResp {
 	return resp
 }
 
+// qgaPing 用 guest-ping 判断 guest 内的 qemu-guest-agent 是否真的在运行。
+func qgaPing(ctx context.Context, name string, timeout time.Duration) bool {
+	_, err := runVirsh(ctx, "qemu-agent-command", name, "--timeout", strconv.Itoa(int(timeout.Seconds())), `{"execute":"guest-ping"}`)
+	return err == nil
+}
+
 // qgaOSInfo 通过 guest-get-osinfo 读取 guest 的操作系统名称与版本（如 Ubuntu 22.04.3 LTS）。
 func qgaOSInfo(ctx context.Context, name string, timeout time.Duration) (string, string) {
 	out, err := runVirsh(ctx, "qemu-agent-command", name, "--timeout", strconv.Itoa(int(timeout.Seconds())), `{"execute":"guest-get-osinfo"}`)

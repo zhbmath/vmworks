@@ -1174,7 +1174,7 @@ async function vmView() {
       ['OS', esc(vm.os || '—')],
       [t('vms.autostart'), vm.autostart ? 'yes' : 'no'],
       [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span>`],
-      [t('vms.qga'), qgaBadge(vm.qga)],
+      [t('vms.qga'), qgaBadge(vm.qga, vm.qga_running)],
     ];
     const diskRows = disks.length
       ? `<div class="table-wrap"><table class="table"><thead><tr>
@@ -1297,7 +1297,7 @@ async function vmView() {
     ['UUID', `<span class="mono small">${esc(vm.uuid || '—')}</span>`],
     ['VNC', vm.vnc_port ? `<span class="mono">127.0.0.1:${vm.vnc_port}</span>` : '—'],
     [t('vms.autostart'), vm.autostart ? 'yes' : 'no'],
-    [t('vms.qga'), qgaBadge(vm.qga)],
+    [t('vms.qga'), qgaBadge(vm.qga, vm.qga_running)],
   ];
   return `
     <div class="pane">
@@ -1321,12 +1321,13 @@ async function vmView() {
         <div class="panel-body">
           <div class="kv">
             <div class="k">${esc(t('qga.channel'))}</div><div class="v">${vm.qga ? `<span class="badge badge-running">${esc(t('qga.configured'))}</span>` : `<span class="badge badge-stopped">${esc(t('qga.not_configured'))}</span>`}</div>
-            <div class="k">${esc(t('qga.guest'))}</div><div class="v small mute">${esc(t('qga.guest_hint'))}</div>
+            <div class="k">${esc(t('qga.guest'))}</div><div class="v">${vm.qga_running ? `<span class="badge badge-running">${esc(t('qga.running'))}</span>` : `<span class="badge badge-paused">${esc(t('qga.not_running'))}</span>`}</div>
           </div>
           <div class="row tight mt8">
             <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="status" ${online ? '' : 'disabled'}>${esc(t('qga.check'))}</button>
-            <button class="btn btn-sm ${vm.qga ? '' : 'btn-primary'}" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="install" data-os="${esc(vmQgaOS(vm))}" ${online ? '' : 'disabled'} title="${vm.qga ? esc(t('qga.installed_hint')) : ''}">${esc(t('qga.install'))}</button>
+            <button class="btn btn-sm ${vm.qga && vm.qga_running ? '' : 'btn-primary'}" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="install" data-os="${esc(vmQgaOS(vm))}" ${online ? '' : 'disabled'} title="${vm.qga && vm.qga_running ? esc(t('qga.installed_hint')) : ''}">${esc(t('qga.install'))}</button>
           </div>
+          <p class="hint">${esc(t('qga.guest_hint'))}</p>
           <div class="row tight mt8">
             <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="enable-rdp" ${online ? '' : 'disabled'}>${esc(t('qga.rdp'))}</button>
             <button class="btn btn-primary btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="osinfo" ${online ? '' : 'disabled'}>${esc(t('vms.os_detect'))}</button>
@@ -1340,11 +1341,11 @@ async function vmView() {
     </div>`;
 }
 
-// qgaBadge 展示 qemu-guest-agent 通道配置状态。
-function qgaBadge(on) {
-  return on
-    ? `<span class="badge badge-running">${esc(t('qga.configured'))}</span>`
-    : `<span class="badge badge-stopped">${esc(t('qga.not_configured'))}</span>`;
+// qgaBadge 展示 qemu-guest-agent 状态：guest 内运行中 / 仅配置通道 / 未配置。
+function qgaBadge(configured, running) {
+  if (!configured) return `<span class="badge badge-stopped">${esc(t('qga.not_configured'))}</span>`;
+  if (running) return `<span class="badge badge-running">${esc(t('qga.running'))}</span>`;
+  return `<span class="badge badge-paused" title="${esc(t('qga.not_running_hint'))}">${esc(t('qga.configured'))}</span>`;
 }
 
 // vmQgaOS 依据虚机 OS 字段猜测 guest 类型（用于选择安装方式）。
