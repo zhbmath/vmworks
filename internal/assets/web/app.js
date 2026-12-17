@@ -103,13 +103,15 @@ async function api(path, opts) {
   return data;
 }
 
-function toast(msg, isErr) {
+function toast(msg, isErr, ms) {
   const root = $('#toast-root') || document.body;
   const el = document.createElement('div');
   el.className = 'toast' + (isErr ? ' err' : '');
   el.textContent = msg;
+  // 长提示（如 qga 安装指引）可由调用方指定停留时间，点击可提前关闭
+  el.addEventListener('click', () => el.remove());
   root.appendChild(el);
-  setTimeout(() => el.remove(), isErr ? 4200 : 2200);
+  setTimeout(() => el.remove(), ms || (isErr ? 4200 : 2200));
 }
 
 function copyText(text) {
@@ -1841,13 +1843,21 @@ async function vmQGA(id, action, osType) {
     if (res.hint) lines.push('', res.hint);
     if (box) box.textContent = lines.join('\n');
     if (action === 'install') {
-      toast(res.exit_code === 0 ? t('qga.install_done') : t('qga.install_fail'), res.exit_code !== 0);
-      setTimeout(async () => {
-        try {
-          await loadAll();
-        } catch (e) {}
-        render();
-      }, 1500);
+      // 安装结果与 guest 内操作指引要停久一点（1 分钟），并保留在下方输出里
+      const lines = [];
+      if (res.output) lines.push((res.output || '').trim());
+      if (res.hint) lines.push('', res.hint);
+      if (box) box.textContent = lines.join('\n') || t('qga.install_done');
+      const ok = res.exit_code === 0;
+      toast(ok ? t('qga.install_done') : res.hint || t('qga.install_fail'), !ok, 60000);
+      if (ok) {
+        setTimeout(async () => {
+          try {
+            await loadAll();
+          } catch (e) {}
+          render();
+        }, 1500);
+      }
     } else {
       toast(res.running ? t('qga.running') : t('qga.not_running'));
     }
