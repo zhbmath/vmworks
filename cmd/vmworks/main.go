@@ -423,6 +423,7 @@ func run(opts options) error {
 		if hint := serviceHint(); hint != "" {
 			fmt.Printf(" 服务管理        : %s\n", hint)
 		}
+		fmt.Printf(" 服务日志        : %s\n", filepath.Join(a.dir, "vmworks.log"))
 		fmt.Println("============================================================")
 		fmt.Println()
 		if runtime.GOOS == "linux" {
@@ -559,8 +560,9 @@ func printInstallBanner(cfg *config, dir, password string) {
 	urls := accessURLs(cfg.Addr)
 	fmt.Println()
 	fmt.Println("============================================================")
-	fmt.Println(" vmworks 已安装并启动 / installed and running")
+	fmt.Printf(" vmworks %s 已安装并启动 / installed and running\n", version)
 	fmt.Println("------------------------------------------------------------")
+	fmt.Printf("  版本 Version    : %s\n", version)
 	for i, u := range urls {
 		label := "登录地址 Console"
 		if i > 0 {
@@ -590,6 +592,7 @@ func printInstallBanner(cfg *config, dir, password string) {
 
 func printServeBanner(cfg *config, dir string) {
 	fmt.Printf("\nvmworks %s 正在运行 / listening on %s\n", version, cfg.Addr)
+	fmt.Printf("  版本 Version  : %s\n", version)
 	for _, u := range accessURLs(cfg.Addr) {
 		fmt.Printf("  控制台 Console: %s\n", u)
 	}

@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
@@ -106,35 +105,39 @@ func installService(exePath, addr, dataDir string) error {
 	}
 	defer m.Disconnect()
 
-	args := []string{"--service", "--data-dir", dataDir}
+	// 已存在（可能是旧版注册的 `serve --addr ...`，或卡在 START_PENDING）时先清掉再重建，
+	// 否则旧注册的参数会让 SCM 启动失败（1053）。
 	if s, oerr := m.OpenService(serviceName); oerr == nil {
-		defer s.Close()
-		// 服务已存在：把启动参数更新为 --service（旧版注册的是 serve --addr ...，缺少 SCM 握手）
-		binPath := fmt.Sprintf(`"%s" --service --data-dir "%s"`, exePath, dataDir)
-		if out, cerr := exec.Command("sc.exe", "config", serviceName, "binPath=", binPath, "start=", "auto").CombinedOutput(); cerr != nil {
-			return fmt.Errorf("更新服务启动参数失败: %v\n%s", cerr, strings.TrimSpace(string(out)))
-		}
 		_ = exec.Command("sc.exe", "stop", serviceName).Run()
-		if err := s.Start(); err == nil && waitRunning(s, 10*time.Second) {
-			return nil
+		_ = s.Delete()
+		_ = s.Close()
+		gone := false
+		for i := 0; i < 40; i++ {
+			time.Sleep(250 * time.Millisecond)
+			if _, err := m.OpenService(serviceName); err != nil {
+				gone = true
+				break
+			}
 		}
-		// 旧注册残留（例如卡在 START_PENDING）无法直接启动，提示人工清掉后重装
-		return fmt.Errorf("服务已存在但无法启动（可能停留在 START_PENDING）。请以管理员身份先执行:\n"+
-			"  sc stop %s & sc delete %s\n"+
-			"然后重新运行 vmworks --install", serviceName, serviceName)
+		if !gone {
+			return fmt.Errorf("旧服务 %s 未能删除（可能仍被占用），请重启系统或稍后重试", serviceName)
+		}
 	}
 
 	s, err := m.CreateService(serviceName, exePath, mgr.Config{
 		DisplayName: "vmworks",
 		Description: "vmworks 虚拟机管理平台（Web 控制台 + 节点代理 + SQLite 状态存储）",
 		StartType:   mgr.StartAutomatic,
-	}, args...)
+	}, "--service", "--data-dir", dataDir)
 	if err != nil {
 		return fmt.Errorf("注册 Windows 服务失败: %w", err)
 	}
 	defer s.Close()
 	if err := s.Start(); err != nil {
-		return fmt.Errorf("服务已注册，但启动失败: %w（稍后可执行 sc start %s，日志见数据目录 vmworks.log）", err, serviceName)
+		return fmt.Errorf("服务已注册，但启动失败: %w（查看 %s\\vmworks.log）", err, dataDir)
+	}
+	if !waitRunning(s, 15*time.Second) {
+		return fmt.Errorf("服务已注册，但 15 秒内未进入 RUNNING 状态，请查看 %s\\vmworks.log 与事件查看器", dataDir)
 	}
 	return nil
 }
