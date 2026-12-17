@@ -142,7 +142,7 @@ function renderLogin(message) {
   root.innerHTML = `
     <div class="login-wrap">
       <form class="login-card" id="login-form" autocomplete="off">
-        <div class="login-logo"><span class="dot"></span><h1>vmworks</h1></div>
+        <div class="login-logo"><img class="brand-logo" src="/logo.png" alt="vmworks" /><h1>vmworks</h1></div>
         <p class="login-sub">${esc(t('login.subtitle'))}</p>
         <div class="field">
           <label>${esc(t('login.username'))}</label>
@@ -189,7 +189,7 @@ function buildShell() {
   $('#root').innerHTML = `
     <div class="app">
       <header class="topbar">
-        <div class="brand"><span class="dot"></span>vmworks ${ver ? `<span class="ver">${esc(ver)}</span>` : ''}</div>
+        <div class="brand"><img class="brand-logo" src="/logo.png" alt="vmworks" />vmworks ${ver ? `<span class="ver">${esc(ver)}</span>` : ''}</div>
         <div class="top-search">
           ${ICON.search}
           <input id="global-search" type="text" placeholder="${esc(t('ui.search_ph'))}" value="${esc(state.q)}" />

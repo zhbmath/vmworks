@@ -1,0 +1,134 @@
+# 更新记录 / Changelog
+
+本文件记录 vmworks 每个发布版本的功能与修复。版本号即 GitHub Tag，发布资产见
+[Releases](https://github.com/zhbmath/vmworks/releases)。
+
+> 升级提示：服务端与 agent 均默认开启自动升级（v0.4.0 起 agent、v0.5.0 起服务端）。
+> 从更早版本首次升级时，仍需手工替换一次二进制（旧版本没有自动升级逻辑）。
+
+---
+
+## v0.5.1 (2026-12-17)
+
+**新增**
+- 全新 logo：透明背景 PNG（绿立方体 + V/M 字母），用于登录页、顶栏品牌区、浏览器 favicon
+  与 `docs/logo.png`（README 展示）；原 SVG 占位图标移除。
+
+**文档**
+- 新增本 CHANGELOG，补齐 v0.2.0 以来所有变更；README 中英文同步（logo、功能表、
+  自动升级参数、文档链接）。
+
+---
+
+## v0.5.0 (2026-12-17)
+
+**新增：服务端自动升级**
+- 启动 45 秒后检查一次，之后每 6 小时查询
+  `https://api.github.com/repos/zhbmath/vmworks/releases/latest`。
+- 语义版本比较（`v0.5.0 > v0.4.9`，支持 `-rc1` 后缀），仅更高版本才升级；`dev` 不参与。
+- 按平台下载 `vmworks-<os>-<arch>[.exe]`，用 `--version` 自检通过后再替换。
+- Windows：运行中的 exe 先改名为 `.old` 再写入新文件，随后延时脚本 `sc start vmworks`
+  重启；下次启动自动清理 `.old`。Linux：原子 rename，交给 systemd（`Restart=always`）。
+- 升级成功写入事件日志；新增参数 `--auto-update`、`--update-interval`、`--update-repo`。
+
+---
+
+## v0.4.2 (2026-12-17)
+
+**修复**
+- 老数据库 `node_assets` 表缺少 `ifaces` 列，导致 `/api/nodes/{id}` 空指针 panic、
+  节点网络/存储清单保存一直失败。现在 `migrate()` 会自动补列（幂等）。
+- `NodeAssets()` 查询失败返回已初始化的空结构，调用方不再解引用 nil。
+
+---
+
+## v0.4.1 (2026-12-17)
+
+**新增：一键开启 GNOME Remote Desktop（RDP，无需 xrdp）**
+- 通过 qemu-guest-agent 的 `guest-exec` 在 guest 内执行：识别桌面用户与 UID，以该用户身份
+  生成 TLS 证书并执行 `grdctl rdp set-tls-key / set-tls-cert / set-credentials /
+  disable-view-only / enable`（空密码、端口 3389），并尽力放通 ufw / firewalld 的 3389。
+- 非桌面版、缺 `grdctl`、无桌面用户、guest 未运行 qga 等场景返回明确提示与原始输出。
+- 成功后自动把 RDP 地址/端口/用户写回该虚机的连接设置，可直接下载 `.rdp` 用 mstsc 连接。
+
+---
+
+## v0.4.0 (2026-12-17)
+
+**新增：agent 自动跟随服务端版本升级**
+- 服务端 `welcome` 携带 `server_version`，agent 收到即比对；此后每小时复查。
+- 与 `/dl/` 下载同版本二进制 → `--version` 自检 → 原子替换 → 退出由 systemd 拉起
+  （非托管时自行 fork）。
+- 30 分钟冷却 + 单进程最多 3 次尝试，避免异常时反复重启；Windows 只提示手工升级。
+- 新增参数 `--auto-update`（默认开启）、`--update-interval`。
+
+---
+
+## v0.3.3 (2026-12-17)
+
+**修复：`.rdp` 文件缺少分辨率设置**
+- 生成 `.rdp` 时写入 `desktopwidth` / `desktopheight`（默认 1920×1080），并开启
+  `dynamic resolution` / `smart sizing`；`?full=1` 输出全屏（`screen mode id:i:2`），
+  `?w=&h=` 自定义分辨率。
+- 连接页 RDP 卡片提供「1920×1080」与「全屏」两个下载入口。
+
+---
+
+## v0.3.2 (2026-12-17)
+
+**改进**
+- 网页终端直接复用「连接设置」中保存的 SSH 地址/端口/账号/密码，不再重复弹窗
+  （未配置时才提示填写）。
+- 网络模块重做：按节点展示「网桥」与「网络接口」两张表。接口信息来自
+  `/sys/class/net` + `ip -br a`，含类型（网桥/物理网卡/VLAN/vnet/veth/隧道/回环）、
+  状态、MAC、MTU、所属网桥、IP、对应虚拟机；网桥补充成员接口与挂载虚机，
+  成员关系缺失时退回 `brctl show`。
+- 节点在线但未上报清单时提示「agent 可能不是最新版本」。
+
+---
+
+## v0.3.1 (2026-12-17)
+
+**改进**
+- 连接设置统一为固定 4 列：地址 / 端口 / 账号 / 密码，逐列对齐；密码框全部走
+  `type=password` 掩码。新增 `ssh_password`、`vnc_user`、`spice_user` 字段（老库自动补列）。
+- 修复空清单上报会把节点主机名覆盖为空、导致节点偶发判定离线的问题。
+
+---
+
+## v0.3.0 (2026-12-17)
+
+**新增**
+- 启动方式：`--addr` 单独使用时前台运行；`--install` 初始化管理员并注册系统服务
+  （Windows 服务管理器 / Linux systemd `enable --now`），随后立即返回。
+- 虚拟机生命周期：创建（virt-install + qcow2 + virtio + 网桥/ISO 选择）、销毁、删除
+  （undefine）、彻底删除（含 qcow2 磁盘文件）。
+- 数据中心新增「存储」「网络」模块：libvirt 存储池（dir/logical/netfs/fs）、本地目录、
+  LVM 卷组、NFS 挂载；libvirt 网络与内核网桥，并标出挂载的虚拟机。
+- qemu-guest-agent：探测通道与 guest 内运行状态，按 Linux / Windows 分流安装与配置。
+
+---
+
+## v0.2.1 (2026-11)
+
+**新增**
+- 每种协议的连接参数可手工配置：SSH / VNC / SPICE / RDP / RustDesk 的地址、端口、账号、密码。
+- VNC 显示号与端口换算（`5900 + n`）；老库自动补 11 个连接字段。
+
+---
+
+## v0.2.0
+
+**改进**
+- 控制台按 PVE 风格重做：左侧资源树（数据中心 → 节点 → 虚拟机）、中部标签页工作区、
+  底部任务 / 集群日志面板。
+
+---
+
+## v0.1.x
+
+**初始版本**
+- Go 编写的 server-agent 架构：单二进制服务端（内嵌 Web 控制台、各平台 agent、SQLite）、
+  单二进制 agent（主动外连 WebSocket）。
+- 节点纳管、虚机清单与电源操作、浏览器终端（宿主机 shell / 虚机 SSH）、TCP 隧道、
+  多协议连接信息、中英文界面、只读 MCP 端点、审计事件。

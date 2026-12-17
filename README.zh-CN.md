@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="vmworks" width="132" /></p>
+
 # vmworks
 
 简单实用、高性能的虚拟机（VM）管理平台。基于 Go 的 **server-agent** 架构：
@@ -6,7 +8,7 @@
 - **节点代理**只有一个静态单文件：默认**主动外连**服务端（WebSocket），节点**无需开放任何入站端口**；实在连不出去的节点，也可以反过来由服务端连入；
 - 一台服务端可以纳管上千台宿主机，`curl | sh` 一条命令装好节点即可纳管。
 
-> English | [English README](README.md)
+> [English README](README.md) | 中文 | [更新记录](CHANGELOG.md)
 
 ---
 
@@ -141,6 +143,25 @@ agent 随后主动连回服务端，节点几秒内变为**在线**。
 
 节点只需满足：能访问服务端端口（默认 8008）；想采集虚拟机则安装 `libvirt-clients`（提供 `virsh`）。
 
+### 4. 自动升级
+
+服务端与 agent 都会自己跟随发布版本，不需要额外写定时任务：
+
+| 组件 | 触发时机 | 版本来源 | 重启方式 |
+| --- | --- | --- | --- |
+| 服务端 | 启动 45 秒后一次，之后每 6 小时 | GitHub Releases `latest`（`--update-repo`、`--update-interval`） | Windows：延时脚本 `sc start vmworks`；Linux：systemd `Restart=always` |
+| 节点 agent | 每次连上服务端收到 `welcome`，之后每小时 | 所连接的服务端 `/dl/` | systemd 托管则直接退出重启，否则自行 fork |
+
+```bash
+./vmworks --install --addr 0.0.0.0:8008     # 默认开启自动升级
+./vmworks --auto-update=false               # 关闭
+./vmworks --update-interval=1h --update-repo=zhbmath/vmworks
+vmworks-agent --server http://srv:8008 --token <t> --auto-update=false
+```
+
+替换前一律先执行新二进制的 `--version` 自检，必须包含目标版本号才会替换，下载到错版本或半截文件
+不会破坏现有安装；`dev` 构建不参与自动升级。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 宿主机环境检查与一键配置
 
 `./vmworks --install ...`（以及 `scripts/install.sh`、节点安装脚本）在装完服务后会自动跑一次**只读**体检，
@@ -213,6 +234,8 @@ vmworks host-prepare                          # 一键配置（装包、内核�
 vmworks host-prepare --reboot --host-user ubuntu   # 配置完成后重启
 vmworks --mcp                                  # 启用只读 MCP 端点 /mcp
 vmworks --reset-password --user admin          # 重置管理员密码
+vmworks --auto-update=false                    # 关闭服务端自动升级
+vmworks --update-interval=1h --update-repo=zhbmath/vmworks   # 调整检查间隔 / 仓库
 vmworks --version
 ```
 
@@ -223,12 +246,17 @@ vmworks --version
 | `--public-url` | 反向代理后的对外地址，用于生成节点安装命令 |
 | `--agent-dir` | 开发调试：从磁盘目录提供 agent 二进制 |
 | `--mcp` | 开启只读 MCP（Bearer Token 随机生成并在启动信息中打印） |
+| `--auto-update` | 服务端自动升级开关，默认 `true` |
+| `--update-interval` | 检查新版本的间隔，默认 `6h` |
+| `--update-repo` | 自动升级使用的 GitHub 仓库，默认 `zhbmath/vmworks` |
 
 节点代理：
 
 ```bash
 vmworks-agent --server https://vm.example.com:8008 --token <token> --name gpu-node-01
 vmworks-agent --listen-addr 0.0.0.0:9000 --token <token>   # 节点无法外连时的兜底：服务端主动连入
+vmworks-agent --auto-update=false                          # 关闭 agent 自动跟随升级
+vmworks-agent --update-interval=1h                         # 版本复查间隔
 vmworks-agent prepare                                      # 只读检查本机虚拟化 / 直通环境
 vmworks-agent prepare --apply --reboot                     # 一键配置并重启
 ```
@@ -247,6 +275,10 @@ vmworks-agent prepare --apply --reboot                     # 一键配置并重�
 | POST | `/api/nodes/{id}/prepare` | 宿主机环境检查 / 一键配置（body: `{"apply":false,"reboot":false}`） |
 | GET | `/api/nodes/{id}/terminal` | WebSocket：宿主机 Shell |
 | GET | `/api/vms` · `/api/vms/{id}` | 虚拟机列表 / 详情 |
+| POST | `/api/nodes/{id}/vms` | 在节点上创建虚拟机（名称、vCPU、内存、磁盘、存储池、网桥、ISO） |
+| POST | `/api/vms/{id}/delete` | 删除虚机定义（body: `{"remove_disks":true}` 时连同 qcow2 磁盘一起删除） |
+| POST | `/api/vms/{id}/qga` | qemu-guest-agent：`{"action":"status"｜"install"｜"enable-rdp"}` |
+| GET | `/api/networks` · `/api/storage` | 各节点的网桥 / 网络接口、存储池与本地存储探测结果 |
 | PATCH | `/api/vms/{id}` | 修改连接参数（IP、SSH 用户/端口、RDP/SPICE 端口、RustDesk ID） |
 | POST | `/api/vms/{id}/action` | `start` / `shutdown` / `reboot` / `destroy` / `suspend` / `resume` |
 | GET | `/api/vms/{id}/connection` | 各协议连接方式 |

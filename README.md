@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="vmworks" width="132" /></p>
+
 # vmworks
 
 A simple, practical and fast virtual machine (VM) manager built with Go, using a **server-agent** architecture.
@@ -8,7 +10,7 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
   If a node cannot reach the outside at all, the server can also dial in to it.
 - One server can manage ~1000 hosts; onboarding a node is a single `curl | sh` command.
 
-> [中文说明](README.zh-CN.md) | English
+> [中文说明](README.zh-CN.md) | English | [Changelog](CHANGELOG.md)
 
 ---
 
@@ -117,6 +119,26 @@ curl -fsSL http://192.168.0.1:8008/install.sh | sudo sh -s -- \
 The agent is downloaded from the server itself (`/dl/vmworks-agent-linux-amd64`), installed as the
 `vmworks-agent` systemd service, and connects back within seconds. Install `libvirt-clients` (`virsh`)
 on the host if you want VM inventory.
+
+### Auto-upgrade
+
+Both binaries keep themselves in sync with the published releases; no cron job needed.
+
+| Component | Trigger | Source | Restart |
+| --- | --- | --- | --- |
+| Server | 45s after start, then every 6h | GitHub Releases `latest` (`--update-repo`, `--update-interval`) | Windows: delayed `sc start vmworks` script; Linux: systemd `Restart=always` |
+| Agent | On `welcome` (each connect), then hourly | The server it is connected to (`/dl/`) | systemd again, or a forked process |
+
+```bash
+./vmworks --install --addr 0.0.0.0:8008                 # auto-upgrade on (default)
+./vmworks --auto-update=false                            # opt out
+./vmworks --update-interval=1h --update-repo=zhbmath/vmworks
+vmworks-agent --server http://srv:8008 --token <t> --auto-update=false
+```
+
+The new binary is always executed with `--version` first and must report the target tag, so a broken or
+mismatched download can never replace a working install. `dev` builds never auto-upgrade.
+See [CHANGELOG.md](CHANGELOG.md) for the full history.
 
 ## Host environment check & one-shot fix
 
