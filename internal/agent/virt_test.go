@@ -108,6 +108,29 @@ func TestParsePoolList(t *testing.T) {
 	}
 }
 
+// 网桥用途按名称识别：管理(BMC) / 存储 / 计算 / 业务。
+func TestBridgePurpose(t *testing.T) {
+	cases := map[string]string{
+		"br0":         "business",
+		"virbr0":      "business",
+		"br-bmc":      "mgmt",
+		"ipmi0":       "mgmt",
+		"br-mgmt":     "mgmt",
+		"br-storage":  "storage",
+		"san0":        "storage",
+		"br-nfs":      "storage",
+		"br-compute":  "compute",
+		"gpu-fabric":  "compute",
+		"ib0":         "compute",
+		"br-business": "business",
+	}
+	for name, want := range cases {
+		if got := bridgePurpose(name); got != want {
+			t.Errorf("bridgePurpose(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestVMCreateValidation(t *testing.T) {
 	// 非法虚机名应在本地被拦截，不会调用 virt-install / qemu-img。
 	resp := createVM(context.Background(), protocol.VMCreateReq{Name: "../etc/passwd"})

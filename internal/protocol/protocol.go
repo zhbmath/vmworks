@@ -151,6 +151,7 @@ type Bridge struct {
 	VMs       []string `json:"vms,omitempty"`    // 挂在该网桥 / 网络上的虚拟机
 	Ports     []string `json:"ports,omitempty"`  // 成员接口（物理网卡 / vnetX）
 	Addresses []string `json:"addresses,omitempty"`
+	Purpose   string   `json:"purpose,omitempty"` // 网络性质：mgmt / storage / compute / business
 }
 
 // Volume 是存储池里的卷。

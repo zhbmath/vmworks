@@ -862,6 +862,7 @@ function networkView(scope, id) {
           return `<tr>
             <td><strong>${esc(b.name)}</strong></td>
             <td><span class="badge badge-offline">${esc(b.type === 'bridge' ? t('net.kernel_bridge') : t('net.libvirt_net'))}</span></td>
+            <td>${netPurposeBadge(b.purpose)}</td>
             <td class="mono small">${esc(b.device || '—')}</td>
             <td class="small">${esc(b.mode || '—')}</td>
             <td>${b.active ? `<span class="badge badge-running">${esc(t('net.active'))}</span>` : `<span class="badge badge-stopped">${esc(t('net.inactive'))}</span>`}
@@ -904,7 +905,7 @@ function networkView(scope, id) {
         ${
           bridges.length
             ? `<div class="table-wrap"><table class="table"><thead><tr>
-                <th>${esc(t('net.name'))}</th><th>${esc(t('net.type'))}</th><th>${esc(t('net.device'))}</th>
+                <th>${esc(t('net.name'))}</th><th>${esc(t('net.type'))}</th><th>${esc(t('net.purpose'))}</th><th>${esc(t('net.device'))}</th>
                 <th>${esc(t('net.mode'))}</th><th>${esc(t('net.state'))}</th><th>${esc(t('net.address'))}</th>
                 <th>DHCP</th><th>${esc(t('net.ports'))}</th><th>${esc(t('net.attached'))}</th>
               </tr></thead><tbody>${bridgeRows}</tbody></table></div>`
@@ -945,6 +946,7 @@ function vmNetworkView(vmId) {
             ? `<span class="badge badge-offline">${esc(b.type === 'bridge' ? t('net.kernel_bridge') : t('net.libvirt_net'))}</span>`
             : `<span class="badge badge-offline">${esc(t('vmnet.unreported'))}</span>`
         }</td>
+        <td>${netPurposeBadge(b && b.purpose)}</td>
         <td class="mono small">${esc(b ? b.device || '—' : '—')}</td>
         <td class="small">${esc(b ? b.mode || '—' : '—')}</td>
         <td class="mono small">${esc(b ? (b.addresses || []).join(', ') || b.subnet || '—' : '—')}</td>
@@ -977,7 +979,7 @@ function vmNetworkView(vmId) {
     ${
       nics.length
         ? `<div class="table-wrap"><table class="table"><thead><tr>
-            <th>${esc(t('vmnet.adapter'))}</th><th>${esc(t('net.type'))}</th><th>${esc(t('net.device'))}</th>
+            <th>${esc(t('vmnet.adapter'))}</th><th>${esc(t('net.type'))}</th><th>${esc(t('net.purpose'))}</th><th>${esc(t('net.device'))}</th>
             <th>${esc(t('net.mode'))}</th><th>${esc(t('net.address'))}</th><th>${esc(t('net.state'))}</th>
             <th>${esc(t('vmnet.hostif'))}</th>
           </tr></thead><tbody>${nicRows}</tbody></table></div>`
@@ -993,6 +995,19 @@ function vmNetworkView(vmId) {
         : `<div class="empty">${esc(t('net.no_ifaces'))}</div>`
     }
   </div>`;
+}
+
+// netPurposeBadge 渲染网络性质标签：管理（BMC）/ 存储 / 计算 / 业务。
+function netPurposeBadge(purpose) {
+  const map = {
+    mgmt: ['net.purpose_mgmt', 'badge-paused'],
+    storage: ['net.purpose_storage', 'badge-online'],
+    compute: ['net.purpose_compute', 'badge-running'],
+    business: ['net.purpose_business', 'badge-offline'],
+  };
+  const hit = map[purpose];
+  if (!hit) return '<span class="mute small">—</span>';
+  return `<span class="badge ${hit[1]}">${esc(t(hit[0]))}</span>`;
 }
 
 // netKindLabel 返回网络接口类型的中文 / 英文名称。

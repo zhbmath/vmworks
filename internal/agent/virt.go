@@ -216,6 +216,7 @@ func collectBridges(ctx context.Context, vms []protocol.VM, ifaces []protocol.If
 				b.Addresses = bridgeAddresses(ctx, b.Device)
 			}
 			b.Ports = portsOf(b.Device)
+			b.Purpose = bridgePurpose(b.Name, b.Device)
 			seen[b.Name] = true
 			seen[b.Device] = true
 			out = append(out, b)
@@ -236,6 +237,7 @@ func collectBridges(ctx context.Context, vms []protocol.VM, ifaces []protocol.If
 			Active:    it.State == "UP",
 			Addresses: it.Addrs,
 			Ports:     portsOf(it.Name),
+			Purpose:   bridgePurpose(it.Name),
 		})
 	}
 
@@ -266,6 +268,7 @@ func collectBridges(ctx context.Context, vms []protocol.VM, ifaces []protocol.If
 					Active:    strings.Contains(line, "UP"),
 					Addresses: bridgeAddresses(ctx, dev),
 					Ports:     portsOf(dev),
+					Purpose:   bridgePurpose(dev),
 				})
 			}
 		}
@@ -301,6 +304,40 @@ func collectBridges(ctx context.Context, vms []protocol.VM, ifaces []protocol.If
 		out[i].VMs = attached
 	}
 	return out
+}
+
+// bridgePurpose 依据网桥 / 网络名称推断网络性质：
+// mgmt（带外管理 / BMC）、storage（存储）、compute（计算 / 高速互联），其余按业务网络处理。
+func bridgePurpose(names ...string) string {
+	has := func(keys ...string) bool {
+		for _, n := range names {
+			l := strings.ToLower(strings.TrimSpace(n))
+			if l == "" {
+				continue
+			}
+			for _, k := range keys {
+				if strings.Contains(l, k) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	switch {
+	case has("bmc", "ipmi", "idrac", "ilo", "mgmt", "manage", "oob"):
+		return "mgmt"
+	case has("stor", "san", "nas", "iscsi", "nfs", "ceph", "sds"):
+		return "storage"
+	case has("compute", "comp", "mig", "gpu", "rdma", "infiniband", "fabric", "vxlan", "overlay", "tenant"):
+		return "compute"
+	}
+	// ib0 / ib1 这类 InfiniBand 接口按计算网络处理
+	for _, n := range names {
+		if l := strings.ToLower(n); strings.HasPrefix(l, "ib") && len(l) > 2 && l[2] >= '0' && l[2] <= '9' {
+			return "compute"
+		}
+	}
+	return "business"
 }
 
 // bridgeAddresses 返回网桥设备上的 IPv4 地址。

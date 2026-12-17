@@ -8,6 +8,16 @@
 
 ---
 
+## v0.7.6 (2026-12-17)
+
+**新增：网桥用途**
+- 网络页与虚机网络页的网桥表新增「用途」列，区分**管理网络 (BMC) / 存储网络 / 计算网络 / 业务网络**。
+- agent 按网桥 / 网络名称自动识别：`bmc/ipmi/idrac/ilo/mgmt` → 管理，
+  `stor/san/nas/iscsi/nfs/ceph` → 存储，`compute/gpu/rdma/infiniband/fabric/vxlan/ib0` → 计算，
+  其余归为业务网络；协议 `Bridge` 增加 `purpose` 字段。
+
+---
+
 ## v0.7.5 (2026-12-17)
 
 **调整**
