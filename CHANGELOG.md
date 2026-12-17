@@ -8,6 +8,19 @@
 
 ---
 
+## v0.7.15 (2026-12-17)
+
+**文档**
+- README（中 / 英）的一键部署命令改用仓库内脚本的实际地址：
+  `https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh`
+  （原 `dl.vmworks.ai` 域名尚未启用）。
+- 增加「不愿用脚本就直接下载二进制」的推荐做法：
+  `https://github.com/zhbmath/vmworks/releases/latest/download/vmworks-linux-amd64`
+  （附 arm64 / Windows 说明）。
+- `scripts/install.sh` 头部注释同步更新，去掉未启用的域名。
+
+---
+
 ## v0.7.14 (2026-12-17)
 
 **修复**

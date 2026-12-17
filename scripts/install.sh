@@ -2,9 +2,11 @@
 # vmworks 服务端一键安装脚本
 #
 # 用法：
-#   bash <(curl -fsSL https://dl.vmworks.ai/install.sh)                 # 默认 0.0.0.0:8008
-#   bash <(curl -fsSL https://dl.vmworks.ai/install.sh) --addr 10.0.0.5:8008
-#   curl -fsSL https://.../install.sh | sudo sh -s -- --addr 0.0.0.0:8008
+#   bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh) --addr 10.0.0.5:8008
+#   curl -fsSL <server>/install.sh | sudo sh -s -- --addr 0.0.0.0:8008
+#   也可以直接从 GitHub Releases 下载二进制：
+#   curl -fL -o vmworks https://github.com/zhbmath/vmworks/releases/latest/download/vmworks-linux-amd64
 #
 # 支持 debian / ubuntu / centos / rocky 等使用 systemd 的发行版。
 set -eu

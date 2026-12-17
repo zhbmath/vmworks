@@ -19,7 +19,7 @@
 | 单文件部署 | `CGO_ENABLED=0` 静态编译，服务端 / 代理各一个二进制 |
 | 简写启动 | `./vmworks --addr 192.168.0.1:8008` 前台直接跑，适合临时测试（Ctrl-C 退出） |
 | 本地安装 | `./vmworks --install --addr 192.168.0.1:8008` 创建管理员账号，并把程序注册为系统服务（Windows 服务 / Linux systemd unit）且设为开机自启 |
-| 一键部署 | `bash <(curl -fsSL https://dl.vmworks.ai/install.sh)`（脚本见 `scripts/install.sh`） |
+| 一键部署 | `bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh)`（脚本见 `scripts/install.sh`） |
 | 节点纳管 | 控制台「添加节点」生成接入令牌 → 节点上执行一条安装命令 → agent 主动连回，无需开端口 |
 | 自动升级 | agent 连上服务端即比对版本（之后每小时复查），发现与服务端不一致时自动从 `/dl/` 下载同版本二进制、自检通过后替换自身并重启（`--auto-update=false` 可关闭） |
 | 服务端自升级 | 服务端启动 45 秒后及每 6 小时查询 GitHub Releases `/releases/latest`，发现更高版本时下载本平台二进制、`--version` 自检后替换并重启（Windows 服务用延时脚本 `sc start`，Linux 交给 systemd），`--auto-update=false` 关闭 |
@@ -121,16 +121,28 @@ flowchart LR
 ### 2. 一键部署（systemd 托管）
 
 ```bash
-bash <(curl -fsSL https://dl.vmworks.ai/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh)
 # 或指定监听地址 / 数据目录 / 开启 MCP
-bash <(curl -fsSL https://dl.vmworks.ai/install.sh) --addr 0.0.0.0:8008 --data-dir /var/lib/vmworks --mcp
+bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh) --addr 0.0.0.0:8008 --data-dir /var/lib/vmworks --mcp
 ```
 
 脚本会：下载对应架构的 `vmworks` → 安装到 `/usr/local/bin/vmworks` → 执行 `vmworks init` 初始化并打印密码 →
 写入 `/etc/systemd/system/vmworks.service` → `systemctl enable --now vmworks`。
 
-> 仓库里的 `scripts/install.sh` 就是该脚本，也可以放到自己的 CDN / `dl.vmworks.ai` 上；
-> 二进制地址默认取 GitHub Releases（`VMWORKS_DL` 可覆盖）。
+**不想用脚本？直接下载二进制更简单：**
+
+```bash
+curl -fL -o vmworks https://github.com/zhbmath/vmworks/releases/latest/download/vmworks-linux-amd64
+chmod +x vmworks
+sudo ./vmworks --install --addr 0.0.0.0:8008
+```
+
+ARM 机器把 `amd64` 换成 `arm64`；Windows 用
+`https://github.com/zhbmath/vmworks/releases/latest/download/vmworks-windows-amd64.exe`
+（下载后执行 `.\vmworks.exe --install --addr 0.0.0.0:8008`）。
+
+> 脚本路径为 GitHub 仓库里的 `scripts/install.sh`（`main` 分支 raw 地址）；
+> 二进制下载源固定为 GitHub Releases（`VMWORKS_DL` 可覆盖，例如指向自建镜像）。
 
 ### 3. 添加节点
 

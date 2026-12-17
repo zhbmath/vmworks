@@ -21,7 +21,7 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
 | Single binary | Fully static (`CGO_ENABLED=0`), one binary for the server, one for the agent |
 | Quick run | `./vmworks --addr 192.168.0.1:8008` serves in the foreground — handy for a quick test (Ctrl-C to quit) |
 | Local install | `./vmworks --install --addr 192.168.0.1:8008` creates the admin account and registers the program as a system service (Windows SCM / Linux systemd) with auto-start |
-| One-line deploy | `bash <(curl -fsSL https://dl.vmworks.ai/install.sh)` (see `scripts/install.sh`) |
+| One-line deploy | `bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh)` (script: `scripts/install.sh`) |
 | Node onboarding | Console generates a one-time join token → run one command on the host → the agent dials back |
 | Auto-upgrade | The agent compares versions on connect (and hourly), downloads the matching binary from `/dl/`, self-checks it, replaces itself and restarts (`--auto-update=false` to disable) |
 | Server self-update | The server queries GitHub Releases `/releases/latest` 45s after start and every 6 hours; when a newer tag exists it downloads its own platform binary, self-checks with `--version`, swaps it in and restarts (Windows service via a delayed `sc start` script, Linux via systemd). Disable with `--auto-update=false` |
@@ -103,12 +103,23 @@ the service manager via `--service` and logs to `<data-dir>\vmworks.log`. On Lin
 ### One-line install (systemd)
 
 ```bash
-bash <(curl -fsSL https://dl.vmworks.ai/install.sh)
-bash <(curl -fsSL https://dl.vmworks.ai/install.sh) --addr 0.0.0.0:8008 --data-dir /var/lib/vmworks --mcp
+bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh) --addr 0.0.0.0:8008 --data-dir /var/lib/vmworks --mcp
 ```
 
 The script downloads the right architecture, installs to `/usr/local/bin/vmworks`, runs `vmworks init`
 (which prints the password), writes a systemd unit and enables it.
+
+Prefer the raw binary? Grab it straight from the latest release (no script involved):
+
+```bash
+curl -fL -o vmworks https://github.com/zhbmath/vmworks/releases/latest/download/vmworks-linux-amd64
+chmod +x vmworks
+sudo ./vmworks --install --addr 0.0.0.0:8008
+```
+
+Replace `amd64` with `arm64` on ARM hosts; for Windows use
+`https://github.com/zhbmath/vmworks/releases/latest/download/vmworks-windows-amd64.exe`.
 
 ### Add a node
 
