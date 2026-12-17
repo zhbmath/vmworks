@@ -604,22 +604,35 @@ function storageView() {
   const panels = groups
     .map((g) => {
       const pools = (g.pools || []).filter((p) => p.type !== 'std');
-      const stds = (g.pools || []).filter((p) => p.type === 'std');
+      let stds = (g.pools || []).filter((p) => p.type === 'std');
+      // agent 版本较旧时不会上报标准目录，用占位行说明，避免看起来缺了 img / iso
+      if (!stds.length && g.online) {
+        stds = ['vms', 'iso', 'img'].map((n) => ({
+          name: n,
+          target: '/' + n,
+          source: '/data/' + n,
+          state: 'missing',
+          note: t('std.agent_old'),
+        }));
+      }
       const node = state.nodes.find((n) => n.id === g.node_id) || {};
       const stdRows = stds
         .map((p) => {
           const used = p.capacity_gb ? Math.min(100, Math.round((p.alloc_gb / p.capacity_gb) * 100)) : 0;
           const ok = p.state === 'active';
+          const key = g.node_id + ':' + p.target;
+          const vols = p.volumes || [];
           return `<tr>
-            <td class="mono"><strong>${esc(p.target || '/' + p.name)}</strong></td>
+            <td class="mono"><strong>${esc(p.target || '/' + p.name)}</strong>${vols.length ? ` <span class="small mute">(${vols.length})</span>` : ''}</td>
             <td>${stdRoleBadge(p.name)}</td>
             <td class="mono small">${esc(p.source || '—')}</td>
-            <td>${ok ? `<span class="badge badge-running">${esc(t('std.ready'))}</span>` : `<span class="badge badge-offline">${esc(t('std.not_ready'))}</span>`}</td>
+            <td>${ok ? `<span class="badge badge-running">${esc(t('std.ready'))}</span>` : `<span class="badge badge-offline">${esc(p.state === 'missing' ? t('std.unknown') : t('std.not_ready'))}</span>`}</td>
             <td class="small nowrap">${fmtCap(p.capacity_gb)}</td>
             <td class="small nowrap">${fmtCap(p.alloc_gb)} <span class="mute">(${used}%)</span></td>
             <td class="small nowrap">${fmtCap(p.avail_gb)}</td>
             <td class="small">${esc(p.note || '—')}</td>
-          </tr>`;
+            <td><button class="btn btn-sm" data-act="toggle-pool" data-key="${esc(key)}">${esc(state.poolOpen && state.poolOpen[key] ? t('action.close') : t('pool.detail'))}</button></td>
+          </tr>${renderVolumeRows(vols, 9, key)}`;
         })
         .join('');
       const diskLine =
@@ -629,6 +642,8 @@ function storageView() {
       const rows = pools
         .map((p) => {
           const used = p.capacity_gb && p.alloc_gb ? Math.min(100, Math.round((p.alloc_gb / p.capacity_gb) * 100)) : 0;
+          const key = g.node_id + ':' + p.name;
+          const vols = p.volumes || [];
           return `<tr>
             <td><strong>${esc(p.name)}</strong>${p.managed ? '' : ` <span class="small mute">(${esc(t('pool.detected'))})</span>`}</td>
             <td>${poolTypeBadge(p.type)}</td>
@@ -638,8 +653,9 @@ function storageView() {
             <td class="small nowrap">${fmtCap(p.capacity_gb)}</td>
             <td class="small nowrap">${fmtCap(p.alloc_gb)} <span class="mute">(${used}%)</span></td>
             <td class="small nowrap">${fmtCap(p.avail_gb)}</td>
-            <td class="small">${(p.volumes || []).length || '—'}</td>
-          </tr>`;
+            <td class="small">${vols.length || '—'}</td>
+            <td><button class="btn btn-sm" data-act="toggle-pool" data-key="${esc(key)}">${esc(state.poolOpen && state.poolOpen[key] ? t('action.close') : t('pool.detail'))}</button></td>
+          </tr>${renderVolumeRows(vols, 10, key)}`;
         })
         .join('');
       return `<div class="panel" style="margin-bottom:12px">
@@ -675,6 +691,44 @@ function storageView() {
     })
     .join('');
   return `<p class="hint" style="margin:0 0 10px">${esc(t('pool.hint'))}</p>${panels}`;
+}
+
+// fmtBytes 把字节数格式化为人类可读大小。
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n <= 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + units[i];
+}
+
+// renderVolumeRows 渲染存储详情里的卷 / 文件列表（qcow2、iso 等）。
+function renderVolumeRows(vols, span, key) {
+  if (!state.poolOpen || !state.poolOpen[key]) return '';
+  if (!vols.length) {
+    return `<tr><td colspan="${span}"><div class="empty">${esc(t('pool.no_volumes'))}</div></td></tr>`;
+  }
+  const rows = vols
+    .map(
+      (v) => `<tr>
+        <td class="mono small">${esc(v.name)}</td>
+        <td class="mono small mute">${esc(v.path || '—')}</td>
+        <td class="small">${esc(v.format || '—')}</td>
+        <td class="small nowrap">${v.size_bytes ? fmtBytes(v.size_bytes) : fmtCap(v.alloc_gb)}</td>
+      </tr>`
+    )
+    .join('');
+  return `<tr><td colspan="${span}" style="background:rgba(255,255,255,.02)">
+    <table class="table" style="margin:0">
+      <thead><tr><th>${esc(t('pool.vol_name'))}</th><th>${esc(t('pool.vol_path'))}</th>
+        <th>${esc(t('pool.vol_format'))}</th><th>${esc(t('pool.vol_size'))}</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></td></tr>`;
 }
 
 // stdRoleBadge 渲染标准目录的用途标签。
@@ -1999,6 +2053,13 @@ document.addEventListener('click', async (ev) => {
     case 'sel-network':
       select('network', '');
       break;
+    case 'toggle-pool': {
+      const key = target.dataset.key || '';
+      state.poolOpen = state.poolOpen || {};
+      state.poolOpen[key] = !state.poolOpen[key];
+      renderContent();
+      break;
+    }
     case 'sel-vm-name': {
       const nodeId = target.dataset.node;
       const name = target.dataset.name;

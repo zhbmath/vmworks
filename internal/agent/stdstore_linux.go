@@ -78,10 +78,45 @@ func ensureStdDir(spec stdDirSpec) protocol.Pool {
 	p.AvailGB = free / gb
 	p.AllocGB = p.CapacityGB - p.AvailGB
 	p.State = "active"
+	p.Volumes = listDirVolumes(p.Source, 200)
 	if len(notes) > 0 {
 		p.Note = joinNotes(notes)
 	}
 	return p
+}
+
+// listDirVolumes 列出目录下的文件（qcow2 / iso / img 等），带实际大小。
+func listDirVolumes(dir string, limit int) []protocol.Volume {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := make([]protocol.Volume, 0, len(entries))
+	const gb = 1024 * 1024 * 1024
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			continue
+		}
+		v := protocol.Volume{
+			Name:      e.Name(),
+			Path:      filepath.Join(dir, e.Name()),
+			SizeBytes: info.Size(),
+		}
+		if ext := filepath.Ext(e.Name()); len(ext) > 1 {
+			v.Format = ext[1:]
+		}
+		v.AllocGB = (info.Size() + gb - 1) / gb
+		v.CapacityGB = v.AllocGB
+		out = append(out, v)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
 }
 
 func joinNotes(notes []string) string {

@@ -160,6 +160,7 @@ type Volume struct {
 	Format     string `json:"format"`
 	CapacityGB int64  `json:"capacity_gb"`
 	AllocGB    int64  `json:"alloc_gb"`
+	SizeBytes  int64  `json:"size_bytes,omitempty"` // 文件实际大小（目录扫描时给出）
 }
 
 // Pool 是宿主机上的存储（libvirt 存储池或探测到的本地目录 / LVM / NFS）。
