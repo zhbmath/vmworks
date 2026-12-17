@@ -1182,12 +1182,38 @@ async function vmView() {
           ${disks.map((d) => `<tr><td class="mono small">${esc(d)}</td></tr>`).join('')}
         </tbody></table></div>`
       : `<div class="panel-body"><p class="hint">${esc(t('vms.no_disks'))}</p></div>`;
+    // 直通设备（PCI 显卡 / USB）：显示型号、PCI 地址、vendor:device 与驱动
+    const hostdevs = vm.hostdevs || [];
+    const hdRows = hostdevs.length
+      ? `<div class="table-wrap"><table class="table"><thead><tr>
+          <th>${esc(t('vms.hostdev_type'))}</th>
+          <th>${esc(t('vms.hostdev_addr'))}</th>
+          <th>${esc(t('vms.hostdev_name'))}</th>
+          <th>Vendor:Device</th>
+          <th>${esc(t('vms.hostdev_driver'))}</th>
+        </tr></thead><tbody>
+          ${hostdevs
+            .map((h) => {
+              const id = [h.vendor_id, h.device_id].filter(Boolean).join(':');
+              return `<tr>
+                <td>${esc(String(h.type || 'pci').toUpperCase())}</td>
+                <td class="mono small">${esc(h.address || '—')}</td>
+                <td>${esc(h.name || '—')}</td>
+                <td class="mono small">${esc(id || '—')}</td>
+                <td class="mono small">${esc(h.driver || '—')}</td>
+              </tr>`;
+            })
+            .join('')}
+        </tbody></table></div>`
+      : `<div class="panel-body"><p class="hint">${esc(t('vms.hostdev_none'))}</p></div>`;
     return `
       <div class="pane">
         <div class="panel"><div class="panel-head">${esc(t('tab.hardware'))}</div>
           <div class="proplist">${rows.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
           <div class="panel-head">${esc(t('vms.disks'))}<span class="mute small">${disks.length}</span></div>
           ${diskRows}
+          <div class="panel-head">${esc(t('vms.hostdevs'))}<span class="mute small">${hostdevs.length}</span></div>
+          ${hdRows}
         </div>
         <div class="panel"><div class="panel-head">${esc(t('ui.notes'))}</div>
           <div class="panel-body"><p class="hint">${esc(vm.notes || t('ui.no_notes'))}</p></div>

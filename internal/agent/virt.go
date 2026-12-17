@@ -58,6 +58,29 @@ type domGraphicsXML struct {
 	Port int    `xml:"port,attr"`
 }
 
+// domHostdevXML 是 <hostdev> 直通设备（PCI 显卡、USB 等）。
+type domHostdevXML struct {
+	Type   string `xml:"type,attr"`
+	Mode   string `xml:"mode,attr"`
+	Driver struct {
+		Name string `xml:"name,attr"`
+	} `xml:"driver"`
+	Source struct {
+		Address struct {
+			Domain   string `xml:"domain,attr"`
+			Bus      string `xml:"bus,attr"`
+			Slot     string `xml:"slot,attr"`
+			Function string `xml:"function,attr"`
+		} `xml:"address"`
+		Vendor struct {
+			ID string `xml:"id,attr"`
+		} `xml:"vendor"`
+		Product struct {
+			ID string `xml:"id,attr"`
+		} `xml:"product"`
+	} `xml:"source"`
+}
+
 type domainXML struct {
 	Name   string `xml:"name"`
 	UUID   string `xml:"uuid"`
@@ -73,6 +96,7 @@ type domainXML struct {
 	Ifaces   []domIfaceXML    `xml:"devices>interface"`
 	Channels []domChannelXML  `xml:"devices>channel"`
 	Graphics []domGraphicsXML `xml:"devices>graphics"`
+	HostDev  []domHostdevXML  `xml:"devices>hostdev"`
 }
 
 // disks 返回虚机的磁盘文件路径（跳过光驱与整块设备）。
@@ -104,6 +128,136 @@ func (d *domainXML) networks() []string {
 		}
 	}
 	return out
+}
+
+// hostdevs 返回直通给虚机的宿主机设备（PCI 地址与 vendor/device id）。
+func (d *domainXML) hostdevs() []protocol.HostDev {
+	out := make([]protocol.HostDev, 0, len(d.HostDev))
+	for _, h := range d.HostDev {
+		it := protocol.HostDev{
+			Type:     h.Type,
+			Address:  pciAddress(h.Source.Address.Domain, h.Source.Address.Bus, h.Source.Address.Slot, h.Source.Address.Function),
+			VendorID: normPCIHint(h.Source.Vendor.ID),
+			DeviceID: normPCIHint(h.Source.Product.ID),
+			Driver:   h.Driver.Name,
+		}
+		if it.Type == "" {
+			it.Type = "pci"
+		}
+		if it.Address == "" && it.VendorID == "" && it.DeviceID == "" {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// pciAddress 把 libvirt XML 里的十六进制 domain/bus/slot/function 拼成 0000:3b:00.0。
+func pciAddress(domain, bus, slot, function string) string {
+	d, ok1 := parseHexUint(domain)
+	b, ok2 := parseHexUint(bus)
+	s, ok3 := parseHexUint(slot)
+	f, ok4 := parseHexUint(function)
+	if !(ok1 && ok2 && ok3 && ok4) {
+		return ""
+	}
+	return fmt.Sprintf("%04x:%02x:%02x.%x", d, b, s, f)
+}
+
+func parseHexUint(s string) (uint64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(s, 0, 32)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
+// normPCIHint 统一 vendor / device id 写法（去掉 0x 前缀并转小写）。
+func normPCIHint(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "0x")
+	return s
+}
+
+// pciInfo 是 lspci 查到的一个 PCI 设备信息。
+type pciInfo struct {
+	Name     string
+	VendorID string
+	DeviceID string
+}
+
+var (
+	pciIDRe  = regexp.MustCompile(`\[([0-9a-fA-F]{4}):([0-9a-fA-F]{4})\]`)
+	pciRevRe = regexp.MustCompile(`\s*\(rev [0-9a-fA-F]+\)\s*$`)
+)
+
+// pciDevices 用 `lspci -D -nn` 建立索引：PCI 地址 与 vendor:device 两种键都能查到型号。
+func pciDevices(ctx context.Context) map[string]pciInfo {
+	out := make(map[string]pciInfo, 64)
+	if !hasBinary("lspci") {
+		return out
+	}
+	octx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	raw, err := exec.CommandContext(octx, "lspci", "-D", "-nn").Output()
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || strings.Count(fields[0], ":") < 2 {
+			continue
+		}
+		ids := pciIDRe.FindAllStringSubmatch(line, -1)
+		if len(ids) == 0 {
+			continue
+		}
+		last := ids[len(ids)-1] // 行尾最后一个 [vendor:device] 才是设备 ID
+		name := line
+		if i := strings.Index(name, ": "); i > 0 {
+			name = name[i+2:]
+		}
+		name = strings.Join(strings.Fields(pciRevRe.ReplaceAllString(pciIDRe.ReplaceAllString(name, ""), "")), " ")
+		info := pciInfo{Name: name, VendorID: strings.ToLower(last[1]), DeviceID: strings.ToLower(last[2])}
+		out[fields[0]] = info
+		idKey := info.VendorID + ":" + info.DeviceID
+		if _, ok := out[idKey]; !ok && name != "" {
+			out[idKey] = info
+		}
+	}
+	return out
+}
+
+// resolveHostDevs 补全直通设备的型号与缺失的 vendor/device id。
+func resolveHostDevs(ctx context.Context, devs []protocol.HostDev) []protocol.HostDev {
+	if len(devs) == 0 {
+		return devs
+	}
+	idx := pciDevices(ctx)
+	for i := range devs {
+		d := &devs[i]
+		info, ok := idx[d.Address]
+		if !ok && d.VendorID != "" {
+			info, ok = idx[strings.ToLower(d.VendorID)+":"+strings.ToLower(d.DeviceID)]
+		}
+		if !ok {
+			continue
+		}
+		if d.Name == "" {
+			d.Name = info.Name
+		}
+		if d.VendorID == "" {
+			d.VendorID = info.VendorID
+		}
+		if d.DeviceID == "" {
+			d.DeviceID = info.DeviceID
+		}
+	}
+	return devs
 }
 
 // hasQGA 判断虚机是否已配置 qemu-guest-agent 通道。

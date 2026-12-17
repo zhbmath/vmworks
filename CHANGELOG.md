@@ -8,6 +8,17 @@
 
 ---
 
+## v0.7.16 (2026-12-17)
+
+**新增：硬件页显示直通设备**
+- 虚机「硬件」标签页新增「直通设备（PCI / 显卡）」区块，列出 hostdev 的
+  类型、PCI 地址（`0000:3b:00.0`）、型号（如 `NVIDIA Corporation AD102 [GeForce RTX 4090]`）、
+  `vendor:device`（如 `10de:2684`）与驱动（`vfio`）。
+- agent 解析虚机 XML 的 `<hostdev>`，支持 `<address>` 与 `<vendor>/<product>` 两种写法，
+  再用 `lspci -D -nn` 补全型号与缺失的 ID；协议与数据库新增 `hostdevs` 字段（自动迁移）。
+
+---
+
 ## v0.7.15 (2026-12-17)
 
 **文档**

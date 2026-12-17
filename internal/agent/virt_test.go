@@ -131,6 +131,42 @@ func TestBridgePurpose(t *testing.T) {
 	}
 }
 
+// 直通设备解析：PCI 地址与 vendor/device id 两种写法。
+func TestDomainHostDevs(t *testing.T) {
+	xmlText := `<domain><name>gpu-01</name><devices>
+	  <hostdev mode='subsystem' type='pci' managed='yes'>
+	    <driver name='vfio'/>
+	    <source>
+	      <address domain='0x0000' bus='0x3b' slot='0x00' function='0x0'/>
+	    </source>
+	  </hostdev>
+	  <hostdev mode='subsystem' type='pci' managed='yes'>
+	    <source><vendor id='0x10de'/><product id='0x2684'/></source>
+	  </hostdev>
+	  <hostdev mode='subsystem' type='usb'><source><vendor id='0x046d'/><product id='0xc52b'/></source></hostdev>
+	</devices></domain>`
+	d, err := parseDomainXML(xmlText)
+	if err != nil {
+		t.Fatalf("解析 XML 失败: %v", err)
+	}
+	devs := d.hostdevs()
+	if len(devs) != 3 {
+		t.Fatalf("应解析出 3 个直通设备，实际 %d", len(devs))
+	}
+	if devs[0].Address != "0000:3b:00.0" || devs[0].Driver != "vfio" || devs[0].Type != "pci" {
+		t.Errorf("PCI 地址设备解析异常: %+v", devs[0])
+	}
+	if devs[1].VendorID != "10de" || devs[1].DeviceID != "2684" || devs[1].Address != "" {
+		t.Errorf("vendor/device 设备解析异常: %+v", devs[1])
+	}
+	if devs[2].Type != "usb" || devs[2].VendorID != "046d" {
+		t.Errorf("USB 设备解析异常: %+v", devs[2])
+	}
+	if got := pciAddress("", "0x3b", "0x00", "0x0"); got != "" {
+		t.Errorf("缺少 domain 时应返回空地址，实际 %q", got)
+	}
+}
+
 // guest-get-osinfo 解析：Ubuntu / Windows 的系统名称与类别。
 func TestParseOSInfo(t *testing.T) {
 	ubuntu := `{"return":{"id":"ubuntu","name":"Ubuntu","pretty-name":"Ubuntu 22.04.3 LTS","version":"22.04.3 LTS (Jammy Jellyfish)","version-id":"22.04","kernel-release":"5.15.0-91-generic"}}`

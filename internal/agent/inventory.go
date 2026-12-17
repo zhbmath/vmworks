@@ -159,6 +159,7 @@ func vmDetail(ctx context.Context, name string) protocol.VM {
 		v.Networks = d.networks()
 		v.QGA = d.hasQGA()
 		v.VNCPort = vncPortFromXML(d)
+		v.HostDevs = resolveHostDevs(ctx, d.hostdevs())
 	}
 	// qga 已配置且虚机在运行时，先 ping 判断 agent 是否真的在运行，再顺带探测系统名称与版本
 	if v.QGA && strings.HasPrefix(strings.ToLower(v.State), "running") {

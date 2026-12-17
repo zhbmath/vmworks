@@ -111,19 +111,30 @@ type Hello struct {
 
 // VM 是节点上的虚拟机快照。
 type VM struct {
-	Name       string   `json:"name"`
-	UUID       string   `json:"uuid"`
-	State      string   `json:"state"`
-	VCPUs      int      `json:"vcpus"`
-	MemoryMB   int64    `json:"memory_mb"`
-	IP         string   `json:"ip"`
-	VNCPort    int      `json:"vnc_port"`
-	OS         string   `json:"os"`
-	Autostart  bool     `json:"autostart"`
-	Disks      []string `json:"disks,omitempty"`    // 磁盘文件路径（不含光驱）
-	Networks   []string `json:"networks,omitempty"` // 挂载的网桥设备名或 libvirt 网络名
-	QGA        bool     `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
-	QGARunning bool     `json:"qga_running"`        // guest 内 agent 是否真的在运行（guest-ping 通）
+	Name       string    `json:"name"`
+	UUID       string    `json:"uuid"`
+	State      string    `json:"state"`
+	VCPUs      int       `json:"vcpus"`
+	MemoryMB   int64     `json:"memory_mb"`
+	IP         string    `json:"ip"`
+	VNCPort    int       `json:"vnc_port"`
+	OS         string    `json:"os"`
+	Autostart  bool      `json:"autostart"`
+	Disks      []string  `json:"disks,omitempty"`    // 磁盘文件路径（不含光驱）
+	Networks   []string  `json:"networks,omitempty"` // 挂载的网桥设备名或 libvirt 网络名
+	QGA        bool      `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
+	QGARunning bool      `json:"qga_running"`        // guest 内 agent 是否真的在运行（guest-ping 通）
+	HostDevs   []HostDev `json:"hostdevs,omitempty"` // 直通给虚机的宿主机设备（PCI 显卡等）
+}
+
+// HostDev 是直通给虚机的宿主机设备（目前主要是 PCI / VGA 设备）。
+type HostDev struct {
+	Type     string `json:"type"`                // pci / usb
+	Address  string `json:"address,omitempty"`   // PCI 地址，例如 0000:3b:00.0
+	VendorID string `json:"vendor_id,omitempty"` // 厂商 ID，例如 10de
+	DeviceID string `json:"device_id,omitempty"` // 设备 ID，例如 2684
+	Name     string `json:"name,omitempty"`      // 型号，例如 NVIDIA GeForce RTX 4090
+	Driver   string `json:"driver,omitempty"`    // 使用的驱动，例如 vfio-pci
 }
 
 // Iface 是宿主机上的一个网络接口（网桥、物理网卡、vlan、vnet 等）。
