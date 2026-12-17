@@ -26,8 +26,8 @@ const TABS = {
   dc: ['summary', 'nodes', 'vms', 'storage', 'network'],
   storage: ['storage'],
   network: ['network'],
-  node: ['summary', 'vms', 'prepare', 'tasks'],
-  vm: ['summary', 'hardware', 'connections', 'settings', 'tasks'],
+  node: ['summary', 'vms', 'storage', 'network', 'prepare', 'tasks'],
+  vm: ['summary', 'hardware', 'storage', 'network', 'connections', 'settings', 'tasks'],
   settings: ['general', 'security'],
 };
 
@@ -282,8 +282,11 @@ function parseHash() {
   if (p[0] === 'node' && p[1]) return { sel: { type: 'node', id: p[1] }, tab: p[2] || 'summary' };
   if (p[0] === 'vm' && p[1]) return { sel: { type: 'vm', id: p[1] }, tab: p[2] || 'summary' };
   if (p[0] === 'settings') return { sel: { type: 'settings', id: '' }, tab: p[1] || 'general' };
-  if (p[0] === 'storage') return { sel: { type: 'storage', id: '' }, tab: 'storage' };
-  if (p[0] === 'network') return { sel: { type: 'network', id: '' }, tab: 'network' };
+  // 存储 / 网络按层级区分：dc（全集群）| node（单节点）| vm（单虚机）
+  if (p[0] === 'storage' || p[0] === 'network') {
+    const scope = p[1] === 'node' || p[1] === 'vm' ? p[1] : 'dc';
+    return { sel: { type: p[0], id: scope === 'dc' ? '' : p[2] || '', scope }, tab: p[0] };
+  }
   return { sel: { type: 'dc', id: '' }, tab: p[1] || 'summary' };
 }
 
@@ -292,8 +295,10 @@ function writeHash() {
   if (state.sel.type === 'node') h = '#/node/' + state.sel.id + '/' + state.tab;
   else if (state.sel.type === 'vm') h = '#/vm/' + state.sel.id + '/' + state.tab;
   else if (state.sel.type === 'settings') h = '#/settings/' + state.tab;
-  else if (state.sel.type === 'storage') h = '#/storage/storage';
-  else if (state.sel.type === 'network') h = '#/network/network';
+  else if (state.sel.type === 'storage' || state.sel.type === 'network') {
+    const scope = state.sel.scope || 'dc';
+    h = '#/' + state.sel.type + '/' + scope + (scope === 'dc' ? '' : '/' + state.sel.id);
+  }
   if (location.hash !== h) history.replaceState(null, '', h);
 }
 
@@ -320,14 +325,8 @@ function renderTree() {
       ${ICON.dc}<span class="label">${esc(t('tree.dc'))}</span>
       <span class="mute small" style="margin-left:auto">${state.nodes.length}</span>
     </div>
-    <div class="tree-item node ${state.sel.type === 'storage' ? 'active' : ''}" data-act="sel-storage">
-      ${ICON.pool}<span class="label">${esc(t('tree.storage'))}</span>
-      <span class="mute small" style="margin-left:auto">${assetCount('pools')}</span>
-    </div>
-    <div class="tree-item node ${state.sel.type === 'network' ? 'active' : ''}" data-act="sel-network">
-      ${ICON.net}<span class="label">${esc(t('tree.network'))}</span>
-      <span class="mute small" style="margin-left:auto">${assetCount('bridges')}</span>
-    </div>`;
+    ${treeScopeRow('storage', 'dc', '', 22)}
+    ${treeScopeRow('network', 'dc', '', 22)}`;
 
   nodes.forEach((n) => {
     const vms = vmOf(n.id);
@@ -340,14 +339,20 @@ function renderTree() {
         <span class="dot-state ${n.online ? 'on' : 'off'}"></span>
       </div>`;
     if (open) {
+      html += treeScopeRow('storage', 'node', n.id, 40) + treeScopeRow('network', 'node', n.id, 40);
       vms.forEach((v) => {
         const running = String(v.state || '').toLowerCase() === 'running';
         const vactive = state.sel.type === 'vm' && state.sel.id === v.id;
+        const vopen = !!state.expanded['vm:' + v.id];
         html += `
           <div class="tree-item vm ${vactive ? 'active' : ''}" data-act="sel-vm" data-id="${esc(v.id)}">
+            <span class="tree-caret ${vopen ? 'open' : ''}" data-act="toggle-vm" data-id="${esc(v.id)}">${ICON.caret}</span>
             ${ICON.vm}<span class="label">${esc(v.name)}</span>
             <span class="dot-state ${running ? 'run' : 'stop'}"></span>
           </div>`;
+        if (vopen) {
+          html += treeScopeRow('storage', 'vm', v.id, 58) + treeScopeRow('network', 'vm', v.id, 58);
+        }
       });
       if (!vms.length) html += `<div class="tree-empty" style="padding:4px 12px 6px 40px">${esc(t('ui.no_vms'))}</div>`;
     }
@@ -364,8 +369,27 @@ function renderTree() {
   el.innerHTML = html;
 }
 
-function assetCount(kind) {
-  return state.assets.reduce((n, a) => n + ((a[kind] || []).length), 0);
+// treeScopeRow 渲染某一层级下的「存储 / 网络」子项（dc / node / vm 三种范围）。
+function treeScopeRow(type, scope, id, pad) {
+  const sel = state.sel.type === type && (state.sel.scope || 'dc') === scope && String(state.sel.id || '') === String(id || '');
+  const icon = type === 'storage' ? ICON.pool : ICON.net;
+  const label = t(type === 'storage' ? 'tree.storage' : 'tree.network');
+  return `<div class="tree-item tree-sub ${type} ${sel ? 'active' : ''}" style="padding-left:${pad}px"
+      data-act="sel-${type}" data-scope="${scope}" data-id="${esc(id || '')}" title="${esc(label)}">
+      ${icon}<span class="label">${esc(label)}</span>
+      <span class="mute small" style="margin-left:auto">${scopeCount(type, scope, id)}</span>
+    </div>`;
+}
+
+// scopeCount 返回某层级下存储 / 网络的数量：dc=全部节点汇总，node=该节点，vm=该虚机磁盘 / 网卡。
+function scopeCount(type, scope, id) {
+  if (scope === 'vm') {
+    const vm = state.vms.find((v) => v.id === id) || {};
+    return type === 'storage' ? (vm.disks || []).length : (vm.networks || []).length;
+  }
+  const groups = scope === 'node' ? state.assets.filter((a) => a.node_id === id) : state.assets;
+  const kind = type === 'storage' ? 'pools' : 'bridges';
+  return groups.reduce((n, a) => n + ((a[kind] || []).length), 0);
 }
 
 function tabsFor(type) {
@@ -380,8 +404,7 @@ function renderTabs() {
   if (type === 'node') title = esc((state.nodes.find((n) => n.id === state.sel.id) || {}).name || '');
   if (type === 'vm') title = esc((state.vms.find((v) => v.id === state.sel.id) || {}).name || '');
   if (type === 'settings') title = esc(t('tree.settings'));
-  if (type === 'storage') title = esc(t('tree.storage'));
-  if (type === 'network') title = esc(t('tree.network'));
+  if (type === 'storage' || type === 'network') title = scopeTitle(type);
 
   const tabs = tabsFor(type)
     .map((k) => `<div class="tab ${state.tab === k ? 'active' : ''}" data-act="tab" data-tab="${k}">${esc(t('tab.' + k))}</div>`)
@@ -391,6 +414,21 @@ function renderTabs() {
     ${type !== 'settings' ? `<span class="obj-title">${title}</span>` : ''}
     ${tabs}
     <div class="toolbar">${toolbarHTML()}</div>`;
+}
+
+// scopeTitle 生成「层级 › 存储 / 网络」的标题，标明当前操作范围。
+function scopeTitle(type) {
+  const label = esc(t('tree.' + type));
+  const scope = state.sel.scope || 'dc';
+  if (scope === 'node') {
+    const n = state.nodes.find((x) => x.id === state.sel.id) || {};
+    return `${esc(n.name || state.sel.id)} › ${label}`;
+  }
+  if (scope === 'vm') {
+    const v = state.vms.find((x) => x.id === state.sel.id) || {};
+    return `${esc(v.name || state.sel.id)} › ${label}`;
+  }
+  return `${esc(t('tree.dc'))} › ${label}`;
 }
 
 function toolbarHTML() {
@@ -442,8 +480,8 @@ async function renderContent() {
     if (type === 'dc') html = dcView();
     else if (type === 'node') html = await nodeView();
     else if (type === 'vm') html = await vmView();
-    else if (type === 'storage') html = storageView();
-    else if (type === 'network') html = networkView();
+    else if (type === 'storage') html = storageView(state.sel.scope || 'dc', state.sel.id);
+    else if (type === 'network') html = networkView(state.sel.scope || 'dc', state.sel.id);
     else html = settingsView();
     el.innerHTML = html;
   } catch (e) {
@@ -456,8 +494,8 @@ async function renderContent() {
 function dcView() {
   if (state.tab === 'nodes') return dcNodes();
   if (state.tab === 'vms') return dcVMs();
-  if (state.tab === 'storage') return storageView();
-  if (state.tab === 'network') return networkView();
+  if (state.tab === 'storage') return storageView('dc', '');
+  if (state.tab === 'network') return networkView('dc', '');
   const s = {
     nodes_total: state.nodes.length,
     nodes_online: state.nodes.filter((n) => n.online).length,
@@ -597,9 +635,11 @@ function fmtCap(gb) {
   return gb + ' GB';
 }
 
-// storageView 汇总所有节点的存储池 / 本地目录 / LVM / NFS。
-function storageView() {
-  const groups = state.assets;
+// storageView 按层级展示存储：dc=全部节点汇总，node=单节点，vm=该虚机的磁盘。
+function storageView(scope, id) {
+  scope = scope || 'dc';
+  if (scope === 'vm') return vmStorageView(id);
+  const groups = scope === 'node' ? state.assets.filter((a) => a.node_id === id) : state.assets;
   if (!groups.length) return `<div class="empty">${esc(t('assets.empty'))}</div>`;
   const panels = groups
     .map((g) => {
@@ -693,6 +733,63 @@ function storageView() {
   return `<p class="hint" style="margin:0 0 10px">${esc(t('pool.hint'))}</p>${panels}`;
 }
 
+// vmStorageView 展示单台虚机的磁盘，并把磁盘路径映射回所在节点的存储池卷。
+function vmStorageView(vmId) {
+  const vm = state.vms.find((v) => v.id === vmId);
+  if (!vm) return `<div class="empty">${esc(t('vms.not_found'))}</div>`;
+  const node = state.nodes.find((n) => n.id === vm.node_id) || {};
+  const g = state.assets.find((a) => a.node_id === vm.node_id) || {};
+  const vols = [];
+  (g.pools || []).forEach((p) => {
+    (p.volumes || []).forEach((v) => vols.push({ pool: p, vol: v }));
+  });
+  const base = (p) => String(p || '').split('/').filter(Boolean).pop() || '';
+  const lookup = (path) =>
+    vols.find((x) => x.vol.path === path) || vols.find((x) => base(x.vol.path) === base(path) && base(path) !== '');
+  const disks = vm.disks || [];
+  const rows = disks
+    .map((path) => {
+      const hit = lookup(path);
+      const pool = hit ? hit.pool : null;
+      const vol = hit ? hit.vol : null;
+      const format = (vol && vol.format) || (/\.qcow2$/i.test(path) ? 'qcow2' : '—');
+      return `<tr>
+        <td class="mono small">${esc(path)}</td>
+        <td class="small">${
+          pool
+            ? `<strong>${esc(pool.name)}</strong> <span class="mute small">${esc(pool.target || pool.source || '')}</span>`
+            : '<span class="mute">—</span>'
+        }</td>
+        <td class="small">${esc(format)}</td>
+        <td class="small nowrap">${vol ? (vol.size_bytes ? fmtBytes(vol.size_bytes) : fmtCap(vol.alloc_gb)) : '—'}</td>
+        <td>${
+          hit
+            ? `<span class="badge badge-running">${esc(t('vmstore.mapped'))}</span>`
+            : `<span class="badge badge-offline">${esc(t('vmstore.unreported'))}</span>`
+        }</td>
+      </tr>`;
+    })
+    .join('');
+  return `<div class="panel" style="margin-bottom:12px">
+    <div class="panel-head">${esc(vm.name || '')}
+      <span class="badge badge-offline">${esc(t('vms.node'))} ${esc(node.name || vm.node_name || '—')}</span>
+      ${node.online === false ? `<span class="badge badge-offline">${esc(t('status.offline'))}</span>` : ''}
+      <div class="spacer"></div>
+      <button class="btn btn-sm" data-act="sel-storage" data-scope="node" data-id="${esc(vm.node_id)}">${esc(t('vmstore.node_storage'))}</button>
+    </div>
+    <div class="panel-body"><p class="hint">${esc(t('vmstore.hint'))}</p></div>
+    <div class="panel-head">${esc(t('vmstore.title'))}<span class="mute small">${disks.length}</span></div>
+    ${
+      disks.length
+        ? `<div class="table-wrap"><table class="table"><thead><tr>
+            <th>${esc(t('vms.disk_path'))}</th><th>${esc(t('vmstore.pool'))}</th>
+            <th>${esc(t('pool.vol_format'))}</th><th>${esc(t('pool.vol_size'))}</th><th>${esc(t('pool.state'))}</th>
+          </tr></thead><tbody>${rows}</tbody></table></div>`
+        : `<div class="empty">${esc(t('vmstore.none'))}</div>`
+    }
+  </div>`;
+}
+
 // fmtBytes 把字节数格式化为人类可读大小。
 function fmtBytes(n) {
   n = Number(n) || 0;
@@ -737,9 +834,11 @@ function stdRoleBadge(name) {
   return `<span class="badge badge-online">${esc(t(map[name] || 'std.role_other'))}</span>`;
 }
 
-// networkView 汇总所有节点的网桥，以及挂在网桥上的虚拟机。
-function networkView() {
-  const groups = state.assets;
+// networkView 按层级展示网络：dc=全部节点，node=单节点，vm=该虚机的网卡。
+function networkView(scope, id) {
+  scope = scope || 'dc';
+  if (scope === 'vm') return vmNetworkView(id);
+  const groups = scope === 'node' ? state.assets.filter((a) => a.node_id === id) : state.assets;
   if (!groups.length) return `<div class="empty">${esc(t('assets.empty'))}</div>`;
   const panels = groups
     .map((g) => {
@@ -823,6 +922,76 @@ function networkView() {
   return `<p class="hint" style="margin:0 0 10px">${esc(t('net.hint'))}</p>${panels}`;
 }
 
+// vmNetworkView 展示单台虚机的网卡，以及宿主机侧对应的网桥与 vnet 接口。
+function vmNetworkView(vmId) {
+  const vm = state.vms.find((v) => v.id === vmId);
+  if (!vm) return `<div class="empty">${esc(t('vms.not_found'))}</div>`;
+  const node = state.nodes.find((n) => n.id === vm.node_id) || {};
+  const g = state.assets.find((a) => a.node_id === vm.node_id) || {};
+  const bridges = g.bridges || [];
+  const ifaces = (g.ifaces || []).filter((it) => it.vm && it.vm === vm.name);
+  const nics = vm.networks || [];
+  const nicRows = nics
+    .map((name) => {
+      const b = bridges.find((x) => x.name === name || x.device === name);
+      const linked = ifaces.filter((it) => it.master === (b ? b.device || b.name : name));
+      return `<tr>
+        <td class="mono"><strong>${esc(name)}</strong></td>
+        <td>${
+          b
+            ? `<span class="badge badge-offline">${esc(b.type === 'bridge' ? t('net.kernel_bridge') : t('net.libvirt_net'))}</span>`
+            : `<span class="badge badge-offline">${esc(t('vmnet.unreported'))}</span>`
+        }</td>
+        <td class="mono small">${esc(b ? b.device || '—' : '—')}</td>
+        <td class="small">${esc(b ? b.mode || '—' : '—')}</td>
+        <td class="mono small">${esc(b ? (b.addresses || []).join(', ') || b.subnet || '—' : '—')}</td>
+        <td>${b ? (b.active ? `<span class="badge badge-running">${esc(t('net.active'))}</span>` : `<span class="badge badge-stopped">${esc(t('net.inactive'))}</span>`) : '—'}</td>
+        <td class="mono small">${linked.length ? esc(linked.map((it) => it.name).join(', ')) : '<span class="mute">—</span>'}</td>
+      </tr>`;
+    })
+    .join('');
+  const ifaceRows = ifaces
+    .map(
+      (it) => `<tr>
+        <td class="mono"><strong>${esc(it.name)}</strong></td>
+        <td><span class="badge badge-offline">${esc(netKindLabel(it.kind))}</span></td>
+        <td>${ifaceStateBadge(it.state)}</td>
+        <td class="mono small">${esc(it.master || '—')}</td>
+        <td class="mono small">${esc(it.mac || '—')}</td>
+        <td class="mono small">${esc((it.addrs || []).join(', ') || '—')}</td>
+      </tr>`
+    )
+    .join('');
+  return `<div class="panel" style="margin-bottom:12px">
+    <div class="panel-head">${esc(vm.name || '')}
+      <span class="badge badge-offline">${esc(t('vms.node'))} ${esc(node.name || vm.node_name || '—')}</span>
+      ${node.online === false ? `<span class="badge badge-offline">${esc(t('status.offline'))}</span>` : ''}
+      <div class="spacer"></div>
+      <button class="btn btn-sm" data-act="sel-network" data-scope="node" data-id="${esc(vm.node_id)}">${esc(t('vmnet.node_network'))}</button>
+    </div>
+    <div class="panel-body"><p class="hint">${esc(t('vmnet.hint'))}</p></div>
+    <div class="panel-head">${esc(t('vmnet.title'))}<span class="mute small">${nics.length}</span></div>
+    ${
+      nics.length
+        ? `<div class="table-wrap"><table class="table"><thead><tr>
+            <th>${esc(t('vmnet.adapter'))}</th><th>${esc(t('net.type'))}</th><th>${esc(t('net.device'))}</th>
+            <th>${esc(t('net.mode'))}</th><th>${esc(t('net.address'))}</th><th>${esc(t('net.state'))}</th>
+            <th>${esc(t('vmnet.hostif'))}</th>
+          </tr></thead><tbody>${nicRows}</tbody></table></div>`
+        : `<div class="empty">${esc(t('vmnet.none'))}</div>`
+    }
+    <div class="panel-head">${esc(t('net.ifaces'))}<span class="mute small">${ifaces.length}</span></div>
+    ${
+      ifaces.length
+        ? `<div class="table-wrap"><table class="table"><thead><tr>
+            <th>${esc(t('net.iface'))}</th><th>${esc(t('net.kind'))}</th><th>${esc(t('net.state'))}</th>
+            <th>${esc(t('net.master'))}</th><th>MAC</th><th>${esc(t('net.addrs'))}</th>
+          </tr></thead><tbody>${ifaceRows}</tbody></table></div>`
+        : `<div class="empty">${esc(t('net.no_ifaces'))}</div>`
+    }
+  </div>`;
+}
+
 // netKindLabel 返回网络接口类型的中文 / 英文名称。
 function netKindLabel(kind) {
   const map = {
@@ -895,6 +1064,9 @@ async function nodeView() {
       }</div></div>`;
   }
 
+  if (state.tab === 'storage') return storageView('node', n.id || id);
+  if (state.tab === 'network') return networkView('node', n.id || id);
+
   const kv = [
     [t('nodes.name'), esc(n.name)],
     [t('nodes.status'), nodeStatusBadge({ online: data.online, status: n.status })],
@@ -955,6 +1127,9 @@ async function vmView() {
   const vm = data.vm || {};
   const node = data.node || {};
   const protos = data.protocols || [];
+
+  if (state.tab === 'storage') return vmStorageView(vm.id || id);
+  if (state.tab === 'network') return vmNetworkView(vm.id || id);
 
   if (state.tab === 'hardware') {
     const disks = vm.disks || [];
@@ -1276,17 +1451,31 @@ function vmStateBadge(s) {
 
 /* ---------------- 导航 ---------------- */
 
-function select(type, id) {
+function select(type, id, scope) {
+  const scoped = type === 'storage' || type === 'network';
   state.sel = { type, id: id || '' };
+  if (scoped) state.sel.scope = scope || 'dc';
   state.tab = 'summary';
   if (type === 'node') state.expanded[id] = true;
   if (type === 'vm') {
     const vm = state.vms.find((v) => v.id === id);
-    if (vm) state.expanded[vm.node_id] = true;
+    if (vm) {
+      state.expanded[vm.node_id] = true;
+      state.expanded['vm:' + vm.id] = true;
+    }
   }
   if (type === 'settings') state.tab = 'general';
-  if (type === 'storage') state.tab = 'storage';
-  if (type === 'network') state.tab = 'network';
+  if (scoped) {
+    state.tab = type;
+    if (scope === 'node' && id) state.expanded[id] = true;
+    if (scope === 'vm' && id) {
+      const vm = state.vms.find((v) => v.id === id);
+      if (vm) {
+        state.expanded[vm.node_id] = true;
+        state.expanded['vm:' + vm.id] = true;
+      }
+    }
+  }
   writeHash();
   render();
 }
@@ -2048,10 +2237,10 @@ document.addEventListener('click', async (ev) => {
       select('settings', '');
       break;
     case 'sel-storage':
-      select('storage', '');
+      select('storage', target.dataset.id || '', target.dataset.scope || 'dc');
       break;
     case 'sel-network':
-      select('network', '');
+      select('network', target.dataset.id || '', target.dataset.scope || 'dc');
       break;
     case 'toggle-pool': {
       const key = target.dataset.key || '';
@@ -2089,6 +2278,11 @@ document.addEventListener('click', async (ev) => {
     case 'toggle-node':
       ev.stopPropagation();
       toggleNode(id);
+      break;
+    case 'toggle-vm':
+      ev.stopPropagation();
+      state.expanded['vm:' + id] = !state.expanded['vm:' + id];
+      renderTree();
       break;
     case 'tab':
       setTab(target.dataset.tab);
@@ -2211,7 +2405,7 @@ document.addEventListener('keydown', (e) => {
 
 window.addEventListener('hashchange', () => {
   const route = parseHash();
-  if (route.sel.type !== state.sel.type || route.sel.id !== state.sel.id || route.tab !== state.tab) {
+  if (route.sel.type !== state.sel.type || route.sel.id !== state.sel.id || route.sel.scope !== state.sel.scope || route.tab !== state.tab) {
     state.sel = route.sel;
     state.tab = route.tab;
     render();
