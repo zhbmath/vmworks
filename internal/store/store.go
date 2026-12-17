@@ -280,6 +280,16 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
+	// node_assets 是 v0.3.1 之后新增的表，老库需要补列
+	assetCols := []struct{ name, typ string }{
+		{"ifaces", "TEXT NOT NULL DEFAULT '[]'"},
+	}
+	for _, c := range assetCols {
+		if _, err := db.Exec(`ALTER TABLE node_assets ADD COLUMN ` + c.name + ` ` + c.typ); err != nil &&
+			!strings.Contains(err.Error(), "duplicate column name") {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -817,7 +827,7 @@ func (s *Store) NodeAssets(nodeID string) (*NodeAssets, error) {
 		return a, nil
 	}
 	if err != nil {
-		return nil, err
+		return a, err
 	}
 	_ = json.Unmarshal([]byte(bridges), &a.Bridges)
 	_ = json.Unmarshal([]byte(pools), &a.Pools)

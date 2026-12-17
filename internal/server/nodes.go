@@ -114,7 +114,10 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 			filtered = append(filtered, e)
 		}
 	}
-	assets, _ := s.st.NodeAssets(node.ID)
+	assets, aerr := s.st.NodeAssets(node.ID)
+	if aerr != nil || assets == nil {
+		assets = &store.NodeAssets{Bridges: []protocol.Bridge{}, Pools: []protocol.Pool{}, Ifaces: []protocol.Iface{}}
+	}
 	writeOK(w, map[string]any{
 		"node":    node,
 		"online":  s.h.Online(node.ID),
