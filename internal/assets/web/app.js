@@ -1051,7 +1051,8 @@ function protocolCards(vm, protos) {
         <div class="row tight">
           ${p.enabled ? `<button class="btn btn-sm" data-act="copy" data-copy="${esc(p.uri || p.command || '')}">${esc(t('action.copy'))}</button>` : ''}
           ${p.name === 'ssh' && p.enabled ? `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}">${esc(t('conn.web_terminal'))}</button>` : ''}
-          ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${esc(vm.id)}/remote.rdp">${esc(t('conn.rdp_file'))}</a>` : ''}
+          ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${esc(vm.id)}/remote.rdp?w=1920&h=1080">${esc(t('conn.rdp_file'))} 1920×1080</a>` : ''}
+          ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${esc(vm.id)}/remote.rdp?full=1">${esc(t('conn.rdp_fullscreen'))}</a>` : ''}
         </div>
         ${p.command && p.enabled ? `<div class="muted small mt8 mono">${esc(p.command)}</div>` : ''}
         ${p.note ? `<div class="muted small mt8">${esc(p.note)}</div>` : ''}

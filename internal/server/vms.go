@@ -480,21 +480,50 @@ func (s *Server) handleVMRDPFile(w http.ResponseWriter, r *http.Request) {
 	if user == "" {
 		user = vm.SSHUser
 	}
+	// 分辨率与全屏：默认 1920x1080 窗口，?full=1 为全屏，?w=&h= 可自定义
+	vw := intQuery(r, "w", 1920)
+	vh := intQuery(r, "h", 1080)
+	if vw < 640 || vw > 7680 {
+		vw = 1920
+	}
+	if vh < 480 || vh > 4320 {
+		vh = 1080
+	}
+	full := r.URL.Query().Get("full") == "1"
+
+	body := rdpFileContent(host, port, user, vw, vh, full)
+	filename := strings.NewReplacer(" ", "_", "/", "_", "\\", "_").Replace(vm.Name) + ".rdp"
+	w.Header().Set("Content-Type", "application/rdp; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	_, _ = w.Write([]byte(body))
+}
+
+// rdpFileContent 生成 .rdp 连接文件内容（含分辨率 / 全屏设置）。
+func rdpFileContent(host string, port int, user string, vw, vh int, full bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "full address:s:%s:%d\r\n", host, port)
 	if user != "" {
 		fmt.Fprintf(&b, "username:s:%s\r\n", user)
 	}
 	b.WriteString("prompt for credentials:i:1\r\n")
-	b.WriteString("screen mode id:i:2\r\n")
+	if full {
+		b.WriteString("screen mode id:i:2\r\n")
+	} else {
+		b.WriteString("screen mode id:i:1\r\n")
+	}
+	fmt.Fprintf(&b, "desktopwidth:i:%d\r\n", vw)
+	fmt.Fprintf(&b, "desktopheight:i:%d\r\n", vh)
+	b.WriteString("smart sizing:i:1\r\n")
+	b.WriteString("dynamic resolution:i:1\r\n")
+	b.WriteString("use multimon:i:0\r\n")
 	b.WriteString("session bpp:i:32\r\n")
+	b.WriteString("compression:i:1\r\n")
+	b.WriteString("bandwidthautodetect:i:1\r\n")
+	b.WriteString("networkautodetect:i:1\r\n")
 	b.WriteString("redirectclipboard:i:1\r\n")
 	b.WriteString("audiomode:i:0\r\n")
 	b.WriteString("authentication level:i:0\r\n")
-	filename := strings.NewReplacer(" ", "_", "/", "_", "\\", "_").Replace(vm.Name) + ".rdp"
-	w.Header().Set("Content-Type", "application/rdp; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
-	_, _ = w.Write([]byte(b.String()))
+	return b.String()
 }
 
 // 供终端与隧道处理器复用：解析目标地址。

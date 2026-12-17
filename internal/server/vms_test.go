@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/zhbmath/vmworks/internal/store"
@@ -49,5 +50,32 @@ func TestBuildProtocolsEmpty(t *testing.T) {
 	}
 	if len(got) != 5 {
 		t.Fatalf("应返回 5 种协议, got %d", len(got))
+	}
+}
+
+// .rdp 文件必须带分辨率，且 ?full=1 时切换为全屏。
+func TestRDPFileContent(t *testing.T) {
+	body := rdpFileContent("192.168.56.115", 3389, "ubuntu", 1920, 1080, false)
+	for _, want := range []string{
+		"full address:s:192.168.56.115:3389",
+		"username:s:ubuntu",
+		"screen mode id:i:1",
+		"desktopwidth:i:1920",
+		"desktopheight:i:1080",
+		"dynamic resolution:i:1",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("缺少 %q\n%s", want, body)
+		}
+	}
+	full := rdpFileContent("10.0.0.5", 3389, "", 2560, 1440, true)
+	if !strings.Contains(full, "screen mode id:i:2") {
+		t.Errorf("全屏模式应写 screen mode id:i:2\n%s", full)
+	}
+	if !strings.Contains(full, "desktopwidth:i:2560") || !strings.Contains(full, "desktopheight:i:1440") {
+		t.Errorf("自定义分辨率丢失\n%s", full)
+	}
+	if strings.Contains(full, "username:s:") {
+		t.Error("用户名为空时不应写入 username")
 	}
 }
