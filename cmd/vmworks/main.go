@@ -21,6 +21,7 @@ import (
 	"github.com/zhbmath/vmworks/internal/auth"
 	"github.com/zhbmath/vmworks/internal/hostprep"
 	"github.com/zhbmath/vmworks/internal/idgen"
+	"github.com/zhbmath/vmworks/internal/selfupdate"
 	"github.com/zhbmath/vmworks/internal/server"
 	"github.com/zhbmath/vmworks/internal/store"
 )
@@ -39,16 +40,19 @@ type config struct {
 }
 
 type options struct {
-	install       bool
-	initOnly      bool
-	addr          string
-	dataDir       string
-	publicURL     string
-	mcp           bool
-	agentDir      string
-	debug         bool
-	resetPassword bool
-	adminUser     string
+	install        bool
+	initOnly       bool
+	addr           string
+	dataDir        string
+	publicURL      string
+	mcp            bool
+	agentDir       string
+	debug          bool
+	resetPassword  bool
+	adminUser      string
+	autoUpdate     bool
+	updateInterval time.Duration
+	updateRepo     string
 }
 
 func main() {
@@ -68,6 +72,9 @@ func main() {
 	mcp := fs.Bool("mcp", false, "启用只读 MCP 端点 /mcp")
 	agentDir := fs.String("agent-dir", "", "从磁盘目录提供 agent 二进制（开发调试用）")
 	debug := fs.Bool("debug", false, "输出详细访问日志")
+	autoUpdate := fs.Bool("auto-update", true, "自动检查 GitHub Releases 并升级服务端（默认开启）")
+	updateInterval := fs.Duration("update-interval", 6*time.Hour, "检查服务端新版本的间隔")
+	updateRepo := fs.String("update-repo", "zhbmath/vmworks", "自动升级使用的 GitHub 仓库")
 	showVersion := fs.Bool("version", false, "打印版本号")
 	resetPw := fs.Bool("reset-password", false, "重置管理员密码")
 	adminUser := fs.String("user", "admin", "管理员用户名")
@@ -109,16 +116,19 @@ func main() {
 	}
 
 	opts := options{
-		install:       *install,
-		initOnly:      *initOnly,
-		addr:          *addr,
-		dataDir:       *dataDir,
-		publicURL:     *publicURL,
-		mcp:           *mcp,
-		agentDir:      *agentDir,
-		debug:         *debug,
-		resetPassword: *resetPw,
-		adminUser:     *adminUser,
+		install:        *install,
+		initOnly:       *initOnly,
+		addr:           *addr,
+		dataDir:        *dataDir,
+		publicURL:      *publicURL,
+		mcp:            *mcp,
+		agentDir:       *agentDir,
+		debug:          *debug,
+		resetPassword:  *resetPw,
+		adminUser:      *adminUser,
+		autoUpdate:     *autoUpdate,
+		updateInterval: *updateInterval,
+		updateRepo:     *updateRepo,
 	}
 	if err := run(opts); err != nil {
 		log.Printf("启动失败: %v", err)
@@ -147,6 +157,9 @@ func usage() {
   - 带 --install 时会创建管理员账号、把程序注册为系统服务（Windows 用服务管理器，
     Linux 用 systemd unit 并 systemctl enable --now），随后立即返回，可通过
     sc start/stop 或 systemctl status/restart vmworks 管理。
+  - 默认开启服务端自动升级：启动 45 秒后及每 6 小时检查 GitHub Releases，
+    发现新版本时下载当前平台二进制、自检通过后替换自身并重启（--auto-update=false 关闭，
+    --update-interval、--update-repo 可调整）。
   host-check / host-prepare 覆盖: CPU 虚拟化、IOMMU、Re-Size BAR / ACS / AER（BIOS 项检查）、
   内核参数（amd_iommu / intel_iommu、iommu=pt、vfio-pci.ids）、vfio 模块、nouveau 黑名单、
   qemu/libvirt 软件包、libvirtd 服务、libvirt/kvm 用户组与 /dev/kvm。
@@ -201,6 +214,10 @@ func printHostSummary() {
 }
 
 func run(opts options) error {
+	// 清理上次自动升级留下的 vmworks.exe.old（Windows）
+	if exe, err := os.Executable(); err == nil {
+		selfupdate.CleanupOld(exe)
+	}
 	dir := resolveDataDir(opts.dataDir)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("创建数据目录 %s 失败: %w", dir, err)
@@ -305,6 +322,18 @@ func run(opts options) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.StartMaintenance(ctx)
+	if opts.autoUpdate {
+		go selfupdate.Run(ctx, selfupdate.Options{
+			Repo:     opts.updateRepo,
+			Current:  version,
+			Interval: opts.updateInterval,
+			Logger:   log.New(os.Stdout, "[updater] ", log.LstdFlags),
+			OnUpgrade: func(from, to string) {
+				st.AddEvent("info", "server.upgrade", "", "",
+					fmt.Sprintf("服务端自动升级 %s → %s", from, to))
+			},
+		})
+	}
 
 	if password != "" || opts.initOnly {
 		printInstallBanner(cfg, dir, password)

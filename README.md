@@ -22,6 +22,7 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
 | One-line deploy | `bash <(curl -fsSL https://dl.vmworks.ai/install.sh)` (see `scripts/install.sh`) |
 | Node onboarding | Console generates a one-time join token → run one command on the host → the agent dials back |
 | Auto-upgrade | The agent compares versions on connect (and hourly), downloads the matching binary from `/dl/`, self-checks it, replaces itself and restarts (`--auto-update=false` to disable) |
+| Server self-update | The server queries GitHub Releases `/releases/latest` 45s after start and every 6 hours; when a newer tag exists it downloads its own platform binary, self-checks with `--version`, swaps it in and restarts (Windows service via a delayed `sc start` script, Linux via systemd). Disable with `--auto-update=false` |
 | VM inventory | Collects libvirt/KVM VMs (name, state, vCPU, memory, IP, VNC port, disk paths) via `virsh` |
 | Power actions | start / shutdown / reboot / destroy / suspend / resume, executed through the agent |
 | VM lifecycle | Create (virt-install, qcow2 + virtio + selected bridge/ISO), undefine, destroy, and delete-with-disks (removes the qcow2 files) |

@@ -20,6 +20,7 @@
 | 一键部署 | `bash <(curl -fsSL https://dl.vmworks.ai/install.sh)`（脚本见 `scripts/install.sh`） |
 | 节点纳管 | 控制台「添加节点」生成接入令牌 → 节点上执行一条安装命令 → agent 主动连回，无需开端口 |
 | 自动升级 | agent 连上服务端即比对版本（之后每小时复查），发现与服务端不一致时自动从 `/dl/` 下载同版本二进制、自检通过后替换自身并重启（`--auto-update=false` 可关闭） |
+| 服务端自升级 | 服务端启动 45 秒后及每 6 小时查询 GitHub Releases `/releases/latest`，发现更高版本时下载本平台二进制、`--version` 自检后替换并重启（Windows 服务用延时脚本 `sc start`，Linux 交给 systemd），`--auto-update=false` 关闭 |
 | 虚拟机清单 | 自动采集 libvirt / KVM 虚拟机（名称、状态、vCPU、内存、IP、VNC 端口、磁盘路径） |
 | 开关机 | 开机 / 关机 / 重启 / 强制停止 / 暂停 / 恢复，均通过 agent 在宿主机执行 |
 | 虚机生命周期 | 创建虚拟机（virt-install，qcow2 + virtio + 指定网桥/ISO）、删除定义、销毁、彻底删除（连同 qcow2 磁盘文件） |
