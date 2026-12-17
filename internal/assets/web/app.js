@@ -1089,7 +1089,7 @@ async function nodeView() {
   const agentVer = n.agent_version || ((state.assets.find((a) => a.node_id === n.id) || {}).agent_version || '');
   const srvVer = (state.meta && state.meta.version) || '';
   const agentCell = agentVer
-    ? `<span class="mono">${esc(agentVer)}</span>${
+    ? `<span class="badge badge-running mono">${esc(agentVer)}</span>${
         srvVer && srvVer !== 'dev' && agentVer !== srvVer
           ? ` <span class="badge badge-paused">${esc(t('nodes.agent_stale'))}</span>`
           : ''
