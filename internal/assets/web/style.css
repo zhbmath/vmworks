@@ -575,6 +575,29 @@ pre.code {
 
 .proto-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 
+/* 连接设置：每种协议一行 */
+.conn-rows { border-top: 1px solid var(--border); }
+.conn-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border);
+}
+.conn-name {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: .8px;
+  color: var(--accent-2);
+  font-weight: 600;
+  padding-top: 18px;
+}
+.conn-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; }
+.conn-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--text-mute); }
+.conn-fields input { height: 28px; padding: 4px 8px; font-size: 12.5px; }
+
 .proto { border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; background: #1b1d22; }
 .proto-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
 .proto-name {

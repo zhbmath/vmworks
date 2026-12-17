@@ -180,6 +180,10 @@ func vmVNCPort(ctx context.Context, name string) int {
 	if err != nil {
 		return 0
 	}
+	// libvirt 有时返回的是显示号（如 :1），换算成 TCP 端口 5901
+	if p > 0 && p < 5900 {
+		p += 5900
+	}
 	return p
 }
 

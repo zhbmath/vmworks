@@ -678,21 +678,58 @@ async function vmView() {
   }
 
   if (state.tab === 'settings') {
+    const row = (name, fields) => `
+      <div class="conn-row">
+        <div class="conn-name">${name}</div>
+        <div class="conn-fields">${fields}</div>
+      </div>`;
+    const f = (label, id, val, ph, type) =>
+      `<label><span>${esc(label)}</span><input type="${type || 'text'}" id="${id}" value="${esc(val || '')}" placeholder="${esc(ph || '')}" /></label>`;
     return `
       <div class="panel">
-        <div class="panel-head">${esc(t('conn.settings'))}</div>
+        <div class="panel-head">${esc(t('conn.title'))}</div>
         <div class="panel-body">
-          <div class="grid-2">
+          <div class="conn-rows">
+            ${row(
+              'SSH',
+              f(t('conn.field_ssh_user'), 'conn-ssh-user', vm.ssh_user, 'root') +
+                f(t('conn.field_host'), 'conn-ssh-host', vm.ssh_host, t('conn.host_ph')) +
+                f(t('conn.field_port'), 'conn-ssh-port', vm.ssh_port || '', '22', 'number')
+            )}
+            ${row(
+              'VNC',
+              f(t('conn.field_host'), 'conn-vnc-host', vm.vnc_host, t('conn.host_ph')) +
+                f(t('conn.field_port'), 'conn-vnc-port', vm.vnc_port || '', '5900', 'number') +
+                f(t('conn.field_password'), 'conn-vnc-pass', vm.vnc_password, t('conn.pass_ph'), 'password')
+            )}
+            ${row(
+              'SPICE',
+              f(t('conn.field_host'), 'conn-spice-host', vm.spice_host, t('conn.host_ph')) +
+                f(t('conn.field_port'), 'conn-spice-port', vm.spice_port || '', '5930', 'number') +
+                f(t('conn.field_password'), 'conn-spice-pass', vm.spice_password, t('conn.pass_ph'), 'password')
+            )}
+            ${row(
+              'RDP',
+              f(t('conn.field_host'), 'conn-rdp-host', vm.rdp_host, t('conn.host_ph')) +
+                f(t('conn.field_port'), 'conn-rdp-port', vm.rdp_port || '', '3389', 'number') +
+                f(t('conn.field_user'), 'conn-rdp-user', vm.rdp_user, 'Administrator') +
+                f(t('conn.field_password'), 'conn-rdp-pass', vm.rdp_password, t('conn.pass_ph'), 'password')
+            )}
+            ${row(
+              'RustDesk',
+              f(t('conn.field_host'), 'conn-rd-host', vm.rustdesk_host, t('conn.host_ph')) +
+                f(t('conn.field_port'), 'conn-rd-port', vm.rustdesk_port || '', '21118', 'number') +
+                f(t('conn.field_password'), 'conn-rd-pass', vm.rustdesk_password, t('conn.pass_ph'), 'password') +
+                f('ID', 'conn-rd-id', vm.rustdesk_id, '123456789')
+            )}
+          </div>
+          <div class="grid-2" style="margin-top:14px">
             <div class="field"><label>${esc(t('conn.field_ip'))}</label><input type="text" id="vm-ip" value="${esc(vm.ip || '')}" placeholder="192.168.122.10" /></div>
             <div class="field"><label>${esc(t('conn.field_os'))}</label><input type="text" id="vm-os" value="${esc(vm.os || '')}" placeholder="ubuntu 22.04" /></div>
-            <div class="field"><label>${esc(t('conn.field_ssh_user'))}</label><input type="text" id="vm-ssh-user" value="${esc(vm.ssh_user || '')}" placeholder="root" /></div>
-            <div class="field"><label>${esc(t('conn.field_ssh_port'))}</label><input type="number" id="vm-ssh-port" value="${vm.ssh_port || ''}" placeholder="22" /></div>
-            <div class="field"><label>${esc(t('conn.field_rdp_port'))}</label><input type="number" id="vm-rdp-port" value="${vm.rdp_port || ''}" placeholder="3389" /></div>
-            <div class="field"><label>${esc(t('conn.field_spice_port'))}</label><input type="number" id="vm-spice-port" value="${vm.spice_port || ''}" placeholder="5930" /></div>
-            <div class="field"><label>${esc(t('conn.field_rustdesk'))}</label><input type="text" id="vm-rustdesk" value="${esc(vm.rustdesk_id || '')}" /></div>
             <div class="field"><label>${esc(t('conn.field_notes'))}</label><input type="text" id="vm-notes" value="${esc(vm.notes || '')}" /></div>
           </div>
-          <button class="btn btn-primary btn-sm" data-act="vm-save-settings" data-id="${esc(vm.id)}">${esc(t('action.save'))}</button>
+          <p class="hint">${esc(t('conn.host_hint'))}</p>
+          <button class="btn btn-primary btn-sm mt8" data-act="vm-save-settings" data-id="${esc(vm.id)}">${esc(t('action.save'))}</button>
         </div>
       </div>`;
   }
@@ -754,6 +791,7 @@ function protocolCards(vm, protos) {
       return `<div class="proto">
         <div class="proto-head"><span class="proto-name">${esc(p.name)}</span>
           ${p.enabled ? '<span class="badge badge-online">OK</span>' : `<span class="badge badge-offline">${esc(t('conn.not_configured'))}</span>`}
+          ${p.password_set ? `<span class="badge badge-paused">${esc(t('conn.pass_set'))}</span>` : ''}
         </div>
         <div class="val">${esc(val)}</div>
         <div class="row tight">
@@ -1065,22 +1103,38 @@ async function vmAction(id, action) {
 }
 
 async function saveVMSettings(id) {
-  const num = (v) => {
-    const n = parseInt(v, 10);
+  const val = (sel) => {
+    const el = $(sel);
+    return el ? el.value.trim() : '';
+  };
+  const num = (sel) => {
+    const n = parseInt(val(sel), 10);
     return isNaN(n) ? 0 : n;
   };
   try {
     await api('/api/vms/' + id, {
       method: 'PATCH',
       body: {
-        ip: $('#vm-ip').value.trim(),
-        os: $('#vm-os').value.trim(),
-        ssh_user: $('#vm-ssh-user').value.trim(),
-        ssh_port: num($('#vm-ssh-port').value),
-        rdp_port: num($('#vm-rdp-port').value),
-        spice_port: num($('#vm-spice-port').value),
-        rustdesk_id: $('#vm-rustdesk').value.trim(),
-        notes: $('#vm-notes').value.trim(),
+        ip: val('#vm-ip'),
+        os: val('#vm-os'),
+        notes: val('#vm-notes'),
+        ssh_user: val('#conn-ssh-user'),
+        ssh_host: val('#conn-ssh-host'),
+        ssh_port: num('#conn-ssh-port'),
+        vnc_host: val('#conn-vnc-host'),
+        vnc_port: num('#conn-vnc-port'),
+        vnc_password: val('#conn-vnc-pass'),
+        spice_host: val('#conn-spice-host'),
+        spice_port: num('#conn-spice-port'),
+        spice_password: val('#conn-spice-pass'),
+        rdp_host: val('#conn-rdp-host'),
+        rdp_port: num('#conn-rdp-port'),
+        rdp_user: val('#conn-rdp-user'),
+        rdp_password: val('#conn-rdp-pass'),
+        rustdesk_host: val('#conn-rd-host'),
+        rustdesk_port: num('#conn-rd-port'),
+        rustdesk_password: val('#conn-rd-pass'),
+        rustdesk_id: val('#conn-rd-id'),
       },
     });
     toast(t('conn.saved'));

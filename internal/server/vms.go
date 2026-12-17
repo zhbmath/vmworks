@@ -138,15 +138,16 @@ func (s *Server) handleVMAction(w http.ResponseWriter, r *http.Request) {
 
 // protoView 描述一种远程协议的连接方式。
 type protoView struct {
-	Name    string `json:"name"`
-	Host    string `json:"host"`
-	Port    int    `json:"port"`
-	User    string `json:"user,omitempty"`
-	URI     string `json:"uri,omitempty"`
-	Command string `json:"command,omitempty"`
-	Enabled bool   `json:"enabled"`
-	Note    string `json:"note,omitempty"`
-	Link    string `json:"link,omitempty"`
+	Name        string `json:"name"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	User        string `json:"user,omitempty"`
+	URI         string `json:"uri,omitempty"`
+	Command     string `json:"command,omitempty"`
+	Enabled     bool   `json:"enabled"`
+	Note        string `json:"note,omitempty"`
+	Link        string `json:"link,omitempty"`
+	PasswordSet bool   `json:"password_set,omitempty"`
 }
 
 func portOr(v, def int) int {
@@ -156,73 +157,137 @@ func portOr(v, def int) int {
 	return def
 }
 
+// hostOr 手工填写的地址优先，其次用 agent 上报的虚机 IP。
+func hostOr(manual, fallback string) string {
+	if h := strings.TrimSpace(manual); h != "" {
+		return h
+	}
+	return strings.TrimSpace(fallback)
+}
+
+// normalizeVNCPort 把 libvirt 的显示号（:1）换算成 TCP 端口（5901）。
+func normalizeVNCPort(p int) int {
+	if p == 0 {
+		return 5900
+	}
+	if p < 5900 {
+		return 5900 + p
+	}
+	return p
+}
+
 func buildProtocols(vm *store.VM) []protoView {
-	host := strings.TrimSpace(vm.IP)
+	ip := strings.TrimSpace(vm.IP)
+	sshHost := hostOr(vm.SSHHost, ip)
+	rdpHost := hostOr(vm.RDPHost, ip)
+	vncHost := hostOr(vm.VNCHost, ip)
+	spiceHost := hostOr(vm.SpiceHost, ip)
+	rdHost := hostOr(vm.RustdeskHost, ip)
+
 	sshPort := portOr(vm.SSHPort, 22)
 	rdpPort := portOr(vm.RDPPort, 3389)
-	vncPort := portOr(vm.VNCPort, 5900)
+	vncPort := normalizeVNCPort(vm.VNCPort)
 	spicePort := portOr(vm.SpicePort, 5930)
 
-	noHost := "尚未获取到虚机 IP，可在「连接设置」中手动填写"
+	noHost := "未填写地址，且节点尚未上报虚机 IP（可在「连接设置」中手工填写）"
 	out := make([]protoView, 0, 5)
 
-	ssh := protoView{Name: "ssh", Host: host, Port: sshPort, User: vm.SSHUser, Enabled: host != ""}
-	if host != "" {
+	ssh := protoView{Name: "ssh", Host: sshHost, Port: sshPort, User: vm.SSHUser, Enabled: sshHost != ""}
+	if sshHost != "" {
 		at := ""
 		if vm.SSHUser != "" {
 			at = url.QueryEscape(vm.SSHUser) + "@"
 		}
-		ssh.URI = fmt.Sprintf("ssh://%s%s:%d", at, host, sshPort)
-		if vm.SSHUser != "" {
-			ssh.Command = fmt.Sprintf("ssh -p %d %s@%s", sshPort, vm.SSHUser, host)
-		} else {
-			ssh.Command = fmt.Sprintf("ssh -p %d %s", sshPort, host)
+		ssh.URI = fmt.Sprintf("ssh://%s%s:%d", at, sshHost, sshPort)
+		ssh.Command = fmt.Sprintf("ssh -p %d %s@%s", sshPort, usrOr(vm.SSHUser), sshHost)
+		if vm.SSHUser == "" {
+			ssh.Command = fmt.Sprintf("ssh -p %d %s", sshPort, sshHost)
 		}
 	} else {
 		ssh.Note = noHost
 	}
 	out = append(out, ssh)
 
-	rdp := protoView{Name: "rdp", Host: host, Port: rdpPort, User: vm.SSHUser, Enabled: host != ""}
-	if host != "" {
-		rdp.URI = fmt.Sprintf("rdp://%s:%d", host, rdpPort)
-		rdp.Command = fmt.Sprintf("mstsc /v:%s:%d", host, rdpPort)
+	rdpUser := vm.RDPUser
+	if rdpUser == "" {
+		rdpUser = vm.SSHUser
+	}
+	rdp := protoView{Name: "rdp", Host: rdpHost, Port: rdpPort, User: rdpUser, Enabled: rdpHost != ""}
+	if rdpHost != "" {
+		rdp.URI = fmt.Sprintf("rdp://%s:%d", rdpHost, rdpPort)
+		rdp.Command = fmt.Sprintf("mstsc /v:%s:%d", rdpHost, rdpPort)
 		rdp.Link = "/api/vms/" + vm.ID + "/remote.rdp"
+		rdp.PasswordSet = vm.RDPPass != ""
+		if vm.RDPPass != "" {
+			rdp.Note = "密码已保存，连接时按提示输入（不会写进 .rdp 文件）"
+		}
 	} else {
 		rdp.Note = noHost
 	}
 	out = append(out, rdp)
 
-	vnc := protoView{Name: "vnc", Host: host, Port: vncPort, Enabled: host != ""}
-	if host != "" {
-		vnc.URI = fmt.Sprintf("vnc://%s:%d", host, vncPort)
-		vnc.Command = fmt.Sprintf("vncviewer %s:%d", host, vncPort)
-		vnc.Note = "端口来自 libvirt 的 VNC 显示配置"
+	vnc := protoView{Name: "vnc", Host: vncHost, Port: vncPort, Enabled: vncHost != ""}
+	if vncHost != "" {
+		vnc.URI = fmt.Sprintf("vnc://%s:%d", vncHost, vncPort)
+		vnc.Command = fmt.Sprintf("vncviewer %s:%d", vncHost, vncPort)
+		vnc.PasswordSet = vm.VNCPass != ""
+		if vm.VNCPass != "" {
+			vnc.Note = "连接时输入已保存的 VNC 密码"
+		} else {
+			vnc.Note = "未设置密码"
+		}
 	} else {
 		vnc.Note = noHost
 	}
 	out = append(out, vnc)
 
-	spice := protoView{Name: "spice", Host: host, Port: spicePort, Enabled: host != ""}
-	if host != "" {
-		spice.URI = fmt.Sprintf("spice://%s:%d", host, spicePort)
-		spice.Command = fmt.Sprintf("remote-viewer spice://%s:%d", host, spicePort)
+	spice := protoView{Name: "spice", Host: spiceHost, Port: spicePort, Enabled: spiceHost != ""}
+	if spiceHost != "" {
+		spice.URI = fmt.Sprintf("spice://%s:%d", spiceHost, spicePort)
+		spice.Command = fmt.Sprintf("remote-viewer spice://%s:%d", spiceHost, spicePort)
+		spice.PasswordSet = vm.SpicePass != ""
+		if vm.SpicePass != "" {
+			spice.Note = "连接时输入已保存的 SPICE 密码"
+		}
 	} else {
 		spice.Note = noHost
 	}
 	out = append(out, spice)
 
-	rd := protoView{Name: "rustdesk", Host: host, Enabled: vm.RustdeskID != ""}
-	if vm.RustdeskID != "" {
-		rd.URI = "rustdesk://" + vm.RustdeskID
-		rd.Command = vm.RustdeskID
-		rd.Note = "在 RustDesk 客户端中填入该 ID"
+	target := vm.RustdeskID
+	if target == "" && rdHost != "" {
+		if vm.RustdeskPort > 0 {
+			target = fmt.Sprintf("%s:%d", rdHost, vm.RustdeskPort)
+		} else {
+			target = rdHost
+		}
+	}
+	rd := protoView{Name: "rustdesk", Host: rdHost, Port: vm.RustdeskPort, Enabled: target != ""}
+	if target != "" {
+		rd.URI = "rustdesk://" + target
+		rd.Command = target
+		rd.PasswordSet = vm.RustdeskPass != ""
+		if vm.RustdeskID != "" {
+			rd.Note = "在 RustDesk 客户端中填入该 ID"
+		} else {
+			rd.Note = "在 RustDesk 客户端中按 IP 直连"
+		}
+		if vm.RustdeskPass != "" {
+			rd.Note += "；密码已保存"
+		}
 	} else {
-		rd.Note = "在连接设置中填写 RustDesk ID 后可用"
+		rd.Note = "填写 RustDesk ID 或地址后可用"
 	}
 	out = append(out, rd)
 
 	return out
+}
+
+func usrOr(s string) string {
+	if s == "" {
+		return "root"
+	}
+	return s
 }
 
 func (s *Server) handleVMConnection(w http.ResponseWriter, r *http.Request) {
@@ -247,16 +312,20 @@ func (s *Server) handleVMRDPFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
 	}
-	host := strings.TrimSpace(vm.IP)
+	host := hostOr(vm.RDPHost, vm.IP)
 	if host == "" {
 		writeErr(w, http.StatusBadRequest, "尚未获取到虚机 IP")
 		return
 	}
 	port := portOr(vm.RDPPort, 3389)
+	user := vm.RDPUser
+	if user == "" {
+		user = vm.SSHUser
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "full address:s:%s:%d\r\n", host, port)
-	if vm.SSHUser != "" {
-		fmt.Fprintf(&b, "username:s:%s\r\n", vm.SSHUser)
+	if user != "" {
+		fmt.Fprintf(&b, "username:s:%s\r\n", user)
 	}
 	b.WriteString("prompt for credentials:i:1\r\n")
 	b.WriteString("screen mode id:i:2\r\n")
@@ -272,12 +341,26 @@ func (s *Server) handleVMRDPFile(w http.ResponseWriter, r *http.Request) {
 
 // 供终端与隧道处理器复用：解析目标地址。
 func tunnelTarget(vm *store.VM, proto string, q url.Values) (string, int, error) {
+	proto = strings.ToLower(proto)
 	host := strings.TrimSpace(q.Get("host"))
 	if host == "" {
-		host = strings.TrimSpace(vm.IP)
+		switch proto {
+		case "ssh":
+			host = hostOr(vm.SSHHost, vm.IP)
+		case "rdp":
+			host = hostOr(vm.RDPHost, vm.IP)
+		case "vnc":
+			host = hostOr(vm.VNCHost, vm.IP)
+		case "spice":
+			host = hostOr(vm.SpiceHost, vm.IP)
+		case "rustdesk":
+			host = hostOr(vm.RustdeskHost, vm.IP)
+		default:
+			host = strings.TrimSpace(vm.IP)
+		}
 	}
 	if host == "" {
-		return "", 0, fmt.Errorf("虚拟机没有可用 IP")
+		return "", 0, fmt.Errorf("虚拟机没有可用 IP，请在连接设置中手工填写地址")
 	}
 	port := 0
 	if p := q.Get("port"); p != "" {
@@ -288,15 +371,21 @@ func tunnelTarget(vm *store.VM, proto string, q url.Values) (string, int, error)
 		port = n
 	}
 	if port == 0 {
-		switch strings.ToLower(proto) {
+		switch proto {
 		case "ssh":
 			port = portOr(vm.SSHPort, 22)
 		case "rdp":
 			port = portOr(vm.RDPPort, 3389)
 		case "vnc":
-			port = portOr(vm.VNCPort, 5900)
+			port = normalizeVNCPort(vm.VNCPort)
 		case "spice":
 			port = portOr(vm.SpicePort, 5930)
+		case "rustdesk":
+			if vm.RustdeskPort > 0 {
+				port = vm.RustdeskPort
+			} else {
+				port = 21118
+			}
 		default:
 			return "", 0, fmt.Errorf("未知协议 %q，请显式指定 port", proto)
 		}

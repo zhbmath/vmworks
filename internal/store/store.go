@@ -82,6 +82,17 @@ CREATE TABLE IF NOT EXISTS vms (
 	rdp_port     INTEGER NOT NULL DEFAULT 0,
 	spice_port   INTEGER NOT NULL DEFAULT 0,
 	rustdesk_id  TEXT NOT NULL DEFAULT '',
+	ssh_host     TEXT NOT NULL DEFAULT '',
+	vnc_host     TEXT NOT NULL DEFAULT '',
+	vnc_password TEXT NOT NULL DEFAULT '',
+	spice_host   TEXT NOT NULL DEFAULT '',
+	spice_password TEXT NOT NULL DEFAULT '',
+	rdp_host     TEXT NOT NULL DEFAULT '',
+	rdp_user     TEXT NOT NULL DEFAULT '',
+	rdp_password TEXT NOT NULL DEFAULT '',
+	rustdesk_host TEXT NOT NULL DEFAULT '',
+	rustdesk_port INTEGER NOT NULL DEFAULT 0,
+	rustdesk_password TEXT NOT NULL DEFAULT '',
 	notes        TEXT NOT NULL DEFAULT '',
 	updated_at   INTEGER NOT NULL
 );
@@ -159,8 +170,20 @@ type VM struct {
 	RDPPort    int    `json:"rdp_port"`
 	SpicePort  int    `json:"spice_port"`
 	RustdeskID string `json:"rustdesk_id"`
-	Notes      string `json:"notes"`
-	UpdatedAt  int64  `json:"updated_at"`
+	// 以下为手工连接参数，agent 上报不会覆盖
+	SSHHost      string `json:"ssh_host"`
+	VNCHost      string `json:"vnc_host"`
+	VNCPass      string `json:"vnc_password"`
+	SpiceHost    string `json:"spice_host"`
+	SpicePass    string `json:"spice_password"`
+	RDPHost      string `json:"rdp_host"`
+	RDPUser      string `json:"rdp_user"`
+	RDPPass      string `json:"rdp_password"`
+	RustdeskHost string `json:"rustdesk_host"`
+	RustdeskPort int    `json:"rustdesk_port"`
+	RustdeskPass string `json:"rustdesk_password"`
+	Notes        string `json:"notes"`
+	UpdatedAt    int64  `json:"updated_at"`
 }
 
 // Event 是操作与状态事件。
@@ -205,7 +228,35 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("初始化表结构失败: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("升级表结构失败: %w", err)
+	}
 	return &Store{db: db, path: path}, nil
+}
+
+// migrate 为老版本数据库补齐新增列（SQLite 没有 IF NOT EXISTS 列语法）。
+func migrate(db *sql.DB) error {
+	cols := []struct{ name, typ string }{
+		{"ssh_host", "TEXT NOT NULL DEFAULT ''"},
+		{"vnc_host", "TEXT NOT NULL DEFAULT ''"},
+		{"vnc_password", "TEXT NOT NULL DEFAULT ''"},
+		{"spice_host", "TEXT NOT NULL DEFAULT ''"},
+		{"spice_password", "TEXT NOT NULL DEFAULT ''"},
+		{"rdp_host", "TEXT NOT NULL DEFAULT ''"},
+		{"rdp_user", "TEXT NOT NULL DEFAULT ''"},
+		{"rdp_password", "TEXT NOT NULL DEFAULT ''"},
+		{"rustdesk_host", "TEXT NOT NULL DEFAULT ''"},
+		{"rustdesk_port", "INTEGER NOT NULL DEFAULT 0"},
+		{"rustdesk_password", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range cols {
+		if _, err := db.Exec(`ALTER TABLE vms ADD COLUMN ` + c.name + ` ` + c.typ); err != nil &&
+			!strings.Contains(err.Error(), "duplicate column name") {
+			return err
+		}
+	}
+	return nil
 }
 
 // Path 返回数据库文件路径。
@@ -456,14 +507,19 @@ func (s *Store) MarkOffline(before int64) (int64, error) {
 /* ---------------- 虚拟机 ---------------- */
 
 const vmColumns = `id,node_id,name,uuid,state,vcpus,memory_mb,ip,vnc_port,os,autostart,
-	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,notes,updated_at`
+	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,
+	ssh_host,vnc_host,vnc_password,spice_host,spice_password,
+	rdp_host,rdp_user,rdp_password,rustdesk_host,rustdesk_port,rustdesk_password,
+	notes,updated_at`
 
 func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	v := &VM{}
 	var autostart int
 	err := sc.Scan(&v.ID, &v.NodeID, &v.Name, &v.UUID, &v.State, &v.VCPUs, &v.MemoryMB, &v.IP,
 		&v.VNCPort, &v.OS, &autostart, &v.SSHUser, &v.SSHPort, &v.RDPPort, &v.SpicePort,
-		&v.RustdeskID, &v.Notes, &v.UpdatedAt)
+		&v.RustdeskID, &v.SSHHost, &v.VNCHost, &v.VNCPass, &v.SpiceHost, &v.SpicePass,
+		&v.RDPHost, &v.RDPUser, &v.RDPPass, &v.RustdeskHost, &v.RustdeskPort, &v.RustdeskPass,
+		&v.Notes, &v.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +544,10 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET
 				uuid=excluded.uuid, state=excluded.state, vcpus=excluded.vcpus,
-				memory_mb=excluded.memory_mb, ip=excluded.ip, vnc_port=excluded.vnc_port,
+				memory_mb=excluded.memory_mb,
+				ip=CASE WHEN excluded.ip<>'' THEN excluded.ip ELSE vms.ip END,
+				-- VNC 端口：agent 只在用户未手工指定时填充
+				vnc_port=CASE WHEN vms.vnc_port=0 THEN excluded.vnc_port ELSE vms.vnc_port END,
 				os=CASE WHEN excluded.os<>'' THEN excluded.os ELSE vms.os END,
 				autostart=excluded.autostart, updated_at=excluded.updated_at`,
 			id, nodeID, v.Name, v.UUID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS, boolInt(v.Autostart), ts)
@@ -565,6 +624,19 @@ type VMConnPatch struct {
 	SpicePort  *int    `json:"spice_port"`
 	RustdeskID *string `json:"rustdesk_id"`
 	Notes      *string `json:"notes"`
+
+	SSHHost      *string `json:"ssh_host"`
+	VNCHost      *string `json:"vnc_host"`
+	VNCPort      *int    `json:"vnc_port"`
+	VNCPass      *string `json:"vnc_password"`
+	SpiceHost    *string `json:"spice_host"`
+	SpicePass    *string `json:"spice_password"`
+	RDPHost      *string `json:"rdp_host"`
+	RDPUser      *string `json:"rdp_user"`
+	RDPPass      *string `json:"rdp_password"`
+	RustdeskHost *string `json:"rustdesk_host"`
+	RustdeskPort *int    `json:"rustdesk_port"`
+	RustdeskPass *string `json:"rustdesk_password"`
 }
 
 // UpdateVMConn 更新虚拟机连接参数。
@@ -597,10 +669,52 @@ func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
 	if p.Notes != nil {
 		cur.Notes = *p.Notes
 	}
+	if p.SSHHost != nil {
+		cur.SSHHost = strings.TrimSpace(*p.SSHHost)
+	}
+	if p.VNCHost != nil {
+		cur.VNCHost = strings.TrimSpace(*p.VNCHost)
+	}
+	if p.VNCPort != nil {
+		cur.VNCPort = *p.VNCPort
+	}
+	if p.VNCPass != nil {
+		cur.VNCPass = *p.VNCPass
+	}
+	if p.SpiceHost != nil {
+		cur.SpiceHost = strings.TrimSpace(*p.SpiceHost)
+	}
+	if p.SpicePass != nil {
+		cur.SpicePass = *p.SpicePass
+	}
+	if p.RDPHost != nil {
+		cur.RDPHost = strings.TrimSpace(*p.RDPHost)
+	}
+	if p.RDPUser != nil {
+		cur.RDPUser = *p.RDPUser
+	}
+	if p.RDPPass != nil {
+		cur.RDPPass = *p.RDPPass
+	}
+	if p.RustdeskHost != nil {
+		cur.RustdeskHost = strings.TrimSpace(*p.RustdeskHost)
+	}
+	if p.RustdeskPort != nil {
+		cur.RustdeskPort = *p.RustdeskPort
+	}
+	if p.RustdeskPass != nil {
+		cur.RustdeskPass = *p.RustdeskPass
+	}
 	_, err = s.db.Exec(`UPDATE vms SET ip=?,os=?,ssh_user=?,ssh_port=?,rdp_port=?,spice_port=?,
-		rustdesk_id=?,notes=?,updated_at=? WHERE id=?`,
+		rustdesk_id=?,notes=?,
+		ssh_host=?,vnc_host=?,vnc_port=?,vnc_password=?,
+		spice_host=?,spice_password=?,rdp_host=?,rdp_user=?,rdp_password=?,
+		rustdesk_host=?,rustdesk_port=?,rustdesk_password=?,updated_at=? WHERE id=?`,
 		cur.IP, cur.OS, cur.SSHUser, cur.SSHPort, cur.RDPPort, cur.SpicePort,
-		cur.RustdeskID, cur.Notes, now(), id)
+		cur.RustdeskID, cur.Notes,
+		cur.SSHHost, cur.VNCHost, cur.VNCPort, cur.VNCPass,
+		cur.SpiceHost, cur.SpicePass, cur.RDPHost, cur.RDPUser, cur.RDPPass,
+		cur.RustdeskHost, cur.RustdeskPort, cur.RustdeskPass, now(), id)
 	if err != nil {
 		return nil, err
 	}
