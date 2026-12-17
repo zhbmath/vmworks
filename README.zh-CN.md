@@ -294,6 +294,7 @@ vmworks-agent prepare --apply --reboot                     # 一键配置并重�
 | POST | `/api/vms/{id}/delete` | 删除虚机定义（body: `{"remove_disks":true}` 时连同 qcow2 磁盘一起删除） |
 | POST | `/api/vms/{id}/qga` | qemu-guest-agent：`{"action":"status"｜"install"｜"enable-rdp"}` |
 | GET | `/api/networks` · `/api/storage` | 各节点的网桥 / 网络接口、存储池与本地存储探测结果 |
+| GET | `/api/export/vm-connections` | 一键导出数据库内所有虚机连接信息（SSH / RDP / VNC / SPICE / RustDesk，含密码）为 JSON 备份文件 |
 | PATCH | `/api/vms/{id}` | 修改连接参数（IP、SSH 用户/端口、RDP/SPICE 端口、RustDesk ID） |
 | POST | `/api/vms/{id}/action` | `start` / `shutdown` / `reboot` / `destroy` / `suspend` / `resume` |
 | GET | `/api/vms/{id}/connection` | 各协议连接方式 |

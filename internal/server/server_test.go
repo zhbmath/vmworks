@@ -297,6 +297,77 @@ func TestNodeLifecycleWithFakeAgent(t *testing.T) {
 	}
 }
 
+// 导出接口应把 SQLite 里的虚机连接信息（含密码）整体打包成 JSON 备份。
+func TestExportVMConnections(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+
+	var created struct {
+		Node store.Node `json:"node"`
+	}
+	if code := e.do(t, "POST", "/api/nodes", map[string]string{"name": "backup-node"}, &created); code != http.StatusOK {
+		t.Fatalf("创建节点失败: %d", code)
+	}
+	if err := e.st.UpsertVMs(created.Node.ID, []protocol.VM{{
+		Name: "u2204-backup", UUID: "uuid-backup", State: "running", IP: "10.0.0.20",
+	}}); err != nil {
+		t.Fatalf("写入虚机失败: %v", err)
+	}
+	vms, err := e.st.ListVMs(created.Node.ID)
+	if err != nil || len(vms) != 1 {
+		t.Fatalf("读取虚机失败: %v (%d 台)", err, len(vms))
+	}
+	str := func(s string) *string { return &s }
+	if _, err := e.st.UpdateVMConn(vms[0].ID, store.VMConnPatch{
+		SSHHost: str("10.0.0.21"), SSHUser: str("ubuntu"), SSHPass: str("ssh-pass"),
+		RDPHost: str("10.0.0.22"), RDPUser: str("Administrator"), RDPPass: str("rdp-pass"),
+		VNCHost: str("10.0.0.23"), VNCPass: str("vnc-pass"),
+	}); err != nil {
+		t.Fatalf("写入连接参数失败: %v", err)
+	}
+
+	var doc struct {
+		Product string `json:"product"`
+		Count   int    `json:"count"`
+		Nodes   []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"nodes"`
+		VMs []struct {
+			Name     string `json:"name"`
+			NodeName string `json:"node_name"`
+			SSHHost  string `json:"ssh_host"`
+			SSHPass  string `json:"ssh_password"`
+			RDPPass  string `json:"rdp_password"`
+			VNCHost  string `json:"vnc_host"`
+			VNCPass  string `json:"vnc_password"`
+		} `json:"vms"`
+	}
+	if code := e.do(t, "GET", "/api/export/vm-connections", nil, &doc); code != http.StatusOK {
+		t.Fatalf("导出失败，状态码 %d", code)
+	}
+	if doc.Product != "vmworks" || doc.Count != 1 || len(doc.VMs) != 1 {
+		t.Fatalf("导出内容不正确: %+v", doc)
+	}
+	if len(doc.Nodes) != 1 || doc.Nodes[0].Name != "backup-node" {
+		t.Fatalf("导出文件应包含节点信息: %+v", doc.Nodes)
+	}
+	v := doc.VMs[0]
+	if v.Name != "u2204-backup" || v.NodeName != "backup-node" {
+		t.Fatalf("虚机基本信息不正确: %+v", v)
+	}
+	if v.SSHHost != "10.0.0.21" || v.SSHPass != "ssh-pass" || v.RDPPass != "rdp-pass" ||
+		v.VNCHost != "10.0.0.23" || v.VNCPass != "vnc-pass" {
+		t.Fatalf("连接参数未完整导出: %+v", v)
+	}
+
+	// 未登录不应拿到备份文件
+	e2 := newEnv(t)
+	if code := e2.do(t, "GET", "/api/export/vm-connections", nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("未登录导出应返回 401，实际 %d", code)
+	}
+}
+
 func TestMCPDisabledByDefault(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)

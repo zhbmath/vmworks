@@ -124,6 +124,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/networks", s.requireAuth(s.handleNetworks))
 	s.mux.HandleFunc("GET /api/storage", s.requireAuth(s.handleStorage))
 
+	// 备份：导出虚机连接信息
+	s.mux.HandleFunc("GET /api/export/vm-connections", s.requireAuth(s.handleExportVMConnections))
+
 	// 虚拟机
 	s.mux.HandleFunc("GET /api/vms", s.requireAuth(s.handleListVM))
 	s.mux.HandleFunc("GET /api/vms/{id}", s.requireAuth(s.handleGetVM))

@@ -26,6 +26,7 @@ const TABS = {
   dc: ['summary', 'nodes', 'vms', 'storage', 'network'],
   storage: ['storage'],
   network: ['network'],
+  backup: ['backup'],
   node: ['summary', 'vms', 'storage', 'network', 'prepare', 'tasks'],
   vm: ['summary', 'hardware', 'storage', 'network', 'connections', 'settings', 'tasks'],
   settings: ['general', 'security'],
@@ -41,6 +42,7 @@ const ICON = {
   gear: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/></svg>',
   pool: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg>',
   net: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2"/><circle cx="3" cy="3" r="1.4"/><circle cx="13" cy="3" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="13" cy="13" r="1.4"/><path d="M4 4.2 6.4 6.4M11.6 6.4 12 4.2M6.4 9.6 4.2 11.8M9.6 9.6l2.2 2.2"/></svg>',
+  backup: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 2.2v7.1M5.2 6.6 8 9.4l2.8-2.8"/><path d="M2.6 10.4v2.1c0 .6.5 1.1 1.1 1.1h8.6c.6 0 1.1-.5 1.1-1.1v-2.1"/></svg>',
   search: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></svg>',
   caret: '<svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5 11 8l-5 4.5"/></svg>',
 };
@@ -287,6 +289,7 @@ function parseHash() {
   if (p[0] === 'node' && p[1]) return { sel: { type: 'node', id: p[1] }, tab: p[2] || 'summary' };
   if (p[0] === 'vm' && p[1]) return { sel: { type: 'vm', id: p[1] }, tab: p[2] || 'summary' };
   if (p[0] === 'settings') return { sel: { type: 'settings', id: '' }, tab: p[1] || 'general' };
+  if (p[0] === 'backup') return { sel: { type: 'backup', id: '' }, tab: 'backup' };
   // 存储 / 网络按层级区分：dc（全集群）| node（单节点）| vm（单虚机）
   if (p[0] === 'storage' || p[0] === 'network') {
     const scope = p[1] === 'node' || p[1] === 'vm' ? p[1] : 'dc';
@@ -300,6 +303,7 @@ function writeHash() {
   if (state.sel.type === 'node') h = '#/node/' + state.sel.id + '/' + state.tab;
   else if (state.sel.type === 'vm') h = '#/vm/' + state.sel.id + '/' + state.tab;
   else if (state.sel.type === 'settings') h = '#/settings/' + state.tab;
+  else if (state.sel.type === 'backup') h = '#/backup';
   else if (state.sel.type === 'storage' || state.sel.type === 'network') {
     const scope = state.sel.scope || 'dc';
     h = '#/' + state.sel.type + '/' + scope + (scope === 'dc' ? '' : '/' + state.sel.id);
@@ -335,6 +339,7 @@ function renderTree() {
     </div>
     ${treeScopeRow('storage', 'dc', '', 22)}
     ${treeScopeRow('network', 'dc', '', 22)}
+    ${treeBackupRow(22)}
     <div class="tree-item group" style="padding-left:22px" data-act="toggle-nodes">
       ${ICON.group}<span class="label">${esc(t('tree.nodes'))}</span>
       <span class="mute small" style="margin-left:auto">${state.nodes.length}</span>
@@ -389,6 +394,17 @@ function treeScopeRow(type, scope, id, pad) {
     </div>`;
 }
 
+// treeBackupRow 渲染数据中心下的「备份」子项（与存储 / 网络平级）。
+function treeBackupRow(pad) {
+  const sel = state.sel.type === 'backup';
+  const label = t('tree.backup');
+  return `<div class="tree-item tree-sub backup ${sel ? 'active' : ''}" style="padding-left:${pad}px"
+      data-act="sel-backup" title="${esc(label)}">
+      ${ICON.backup}<span class="label">${esc(label)}</span>
+      <span class="mute small" style="margin-left:auto">${state.vms.length}</span>
+    </div>`;
+}
+
 // scopeCount 返回某层级下存储 / 网络的数量：dc=全部节点汇总，node=该节点，vm=该虚机磁盘 / 网卡。
 // scopeCount 返回该层级下存储 / 网络的数量：dc=全部节点汇总，node=该节点。
 function scopeCount(type, scope, id) {
@@ -410,6 +426,7 @@ function renderTabs() {
   if (type === 'vm') title = esc((state.vms.find((v) => v.id === state.sel.id) || {}).name || '');
   if (type === 'settings') title = esc(t('tree.settings'));
   if (type === 'storage' || type === 'network') title = scopeTitle(type);
+  if (type === 'backup') title = scopeTitle('backup');
 
   const tabs = tabsFor(type)
     .map((k) => `<div class="tab ${state.tab === k ? 'active' : ''}" data-act="tab" data-tab="${k}">${esc(t('tab.' + k))}</div>`)
@@ -449,6 +466,9 @@ function toolbarHTML() {
     return `<button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
       <button class="btn btn-sm" data-act="refresh-assets">${esc(t('assets.probe'))}</button>`;
   }
+  if (t2 === 'backup') {
+    return `<button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>`;
+  }
   if (t2 === 'node') {
     const n = state.nodes.find((x) => x.id === id) || {};
     const on = !!n.online;
@@ -487,6 +507,7 @@ async function renderContent() {
     else if (type === 'vm') html = await vmView();
     else if (type === 'storage') html = storageView(state.sel.scope || 'dc', state.sel.id);
     else if (type === 'network') html = networkView(state.sel.scope || 'dc', state.sel.id);
+    else if (type === 'backup') html = backupView();
     else html = settingsView();
     el.innerHTML = html;
   } catch (e) {
@@ -539,6 +560,45 @@ function dcView() {
                   .join('')}</tbody></table>`
               : `<div class="empty">${esc(t('events.empty'))}</div>`
           }
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ---------------- 备份（数据中心层级） ---------------- */
+
+// backupView 是「备份」模块：一键导出 SQLite 中保存的虚机连接信息，用于备份 / 迁移。
+function backupView() {
+  const rows = [
+    ['SSH', 'ssh_host / ssh_port / ssh_user / ssh_password'],
+    ['RDP', 'rdp_host / rdp_port / rdp_user / rdp_password'],
+    ['VNC', 'vnc_host / vnc_port / vnc_user / vnc_password'],
+    ['SPICE', 'spice_host / spice_port / spice_user / spice_password'],
+    ['RustDesk', 'rustdesk_id / rustdesk_host / rustdesk_port / rustdesk_password'],
+    [t('backup.other'), 'id / node_id / node_name / name / uuid / state / ip / os / disks / notes / updated_at'],
+  ];
+  return `
+    <div class="pane">
+      <div class="panel">
+        <div class="panel-head">${esc(t('backup.export_title'))}<span class="mute small">${state.vms.length}</span></div>
+        <div class="panel-body">
+          <p class="hint">${esc(t('backup.export_desc'))}</p>
+          <div class="row mt8">
+            <a class="btn btn-primary btn-sm" href="/api/export/vm-connections" download>${esc(t('backup.export_btn'))}</a>
+            <button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
+          </div>
+          <p class="hint mt8">${esc(t('backup.warn'))}</p>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">${esc(t('backup.contents'))}</div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>${esc(t('backup.protocol'))}</th><th>${esc(t('backup.fields'))}</th></tr></thead>
+            <tbody>
+              ${rows.map((r) => `<tr><td><strong>${esc(r[0])}</strong></td><td class="mono small">${esc(r[1])}</td></tr>`).join('')}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>`;
@@ -1539,6 +1599,7 @@ function select(type, id, scope) {
     }
   }
   if (type === 'settings') state.tab = 'general';
+  if (type === 'backup') state.tab = 'backup';
   if (scoped) {
     state.tab = type;
     if (scope === 'node' && id) {
@@ -2349,6 +2410,9 @@ document.addEventListener('click', async (ev) => {
       break;
     case 'sel-network':
       select('network', target.dataset.id || '', target.dataset.scope || 'dc');
+      break;
+    case 'sel-backup':
+      select('backup', '');
       break;
     case 'toggle-pool': {
       const key = target.dataset.key || '';

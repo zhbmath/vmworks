@@ -255,6 +255,7 @@ vmworks-agent prepare --apply --reboot                     # fix and reboot
 | GET | `/api/vms/{id}/remote.vnc` | Download a `.vnc` file that UltraVNC Viewer opens directly |
 | GET | `/api/vms/{id}/terminal` | WS: VM SSH terminal |
 | GET | `/api/vms/{id}/tunnel` | WS ↔ TCP tunnel |
+| GET | `/api/export/vm-connections` | Export all VM connection info (SSH / RDP / VNC / SPICE / RustDesk, passwords included) as a JSON backup file |
 | POST | `/mcp` | Read-only MCP (JSON-RPC, disabled by default) |
 | GET | `/dl/vmworks-agent-<os>-<arch>` · `/install.sh` | Agent download / install script |
 
