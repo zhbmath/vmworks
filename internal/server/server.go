@@ -329,11 +329,8 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	if strings.HasSuffix(p, ".html") {
-		w.Header().Set("Cache-Control", "no-cache")
-	} else {
-		w.Header().Set("Cache-Control", "max-age=3600")
-	}
+	// 前端资源不带版本号，升级后必须立即生效，因此统一 no-cache（只做 ETag/Last-Modified 协商）
+	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Type", ct)
 	_, _ = w.Write(data)
 }

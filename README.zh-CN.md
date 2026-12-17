@@ -23,6 +23,7 @@
 | 远程终端 | 宿主机 Shell 与虚拟机 SSH 终端，都在浏览器内直接打开，流量经 agent 隧道穿透 |
 | 多协议连接 | 为每台虚机生成 **SSH / RDP / VNC / SPICE / RustDesk** 的连接地址与客户端命令，可下载 `.rdp` 文件 |
 | 中英文界面 | 控制台一键切换中文 / English |
+| PVE 风格布局 | 左侧服务器树（数据中心 → 节点 → 虚拟机）+ 中间标签页工作区 + 底部任务 / 集群日志面板 |
 | 环境自检 | `--install` / 安装脚本自动检查 IOMMU、VFIO、qemu/libvirt、内核参数；`host-prepare` 一键补齐 |
 | 只读 MCP | 默认关闭，`--mcp` 开启后可用 Bearer Token 把集群接进 Claude Code 等 MCP 客户端 |
 | 审计事件 | 登录、节点上下线、命令执行、虚机操作全部记录在案 |

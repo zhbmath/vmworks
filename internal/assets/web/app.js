@@ -1,19 +1,43 @@
-/* vmworks 控制台前端 */
+/* vmworks 控制台前端 —— PVE 风格：左侧树 / 中间主区 / 底部任务日志 */
 'use strict';
 
 const state = {
   user: null,
   meta: {},
-  view: 'overview',
   nodes: [],
   vms: [],
   events: [],
   overview: null,
-  filters: { node: '', vm: '', vmNode: '' },
+  sel: { type: 'dc', id: '' },
+  tab: 'summary',
+  expanded: {},
+  q: '',
+  dock: 'tasks',
+  dockOpen: true,
   timer: null,
+  inited: false,
 };
 
 const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+
+const TABS = {
+  dc: ['summary', 'nodes', 'vms'],
+  node: ['summary', 'vms', 'prepare', 'tasks'],
+  vm: ['summary', 'hardware', 'connections', 'settings', 'tasks'],
+  settings: ['general', 'security'],
+};
+
+const ICON = {
+  dc: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/><circle cx="4.6" cy="4.5" r=".7" fill="currentColor" stroke="none"/><circle cx="4.6" cy="11.5" r=".7" fill="currentColor" stroke="none"/></svg>',
+  node: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><rect x="5" y="5" width="6" height="6" rx="1"/><path d="M5 8h.01M11 8h.01"/></svg>',
+  vm: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="8.5" rx="1.2"/><path d="M6 13.5h4"/></svg>',
+  gear: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/></svg>',
+  search: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></svg>',
+  caret: '<svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5 11 8l-5 4.5"/></svg>',
+};
+
+/* ---------------- 基础工具 ---------------- */
 
 function esc(s) {
   if (s === null || s === undefined) return '';
@@ -34,7 +58,9 @@ function fmtDate(ts) {
   if (!ts) return '—';
   const d = new Date(ts * 1000);
   const p = (n) => String(n).padStart(2, '0');
-  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  return (
+    p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
+  );
 }
 
 function fmtMem(mb) {
@@ -110,7 +136,7 @@ function renderLogin(message) {
   const root = $('#root');
   root.innerHTML = `
     <div class="login-wrap">
-      <form class="login-card" id="login-form">
+      <form class="login-card" id="login-form" autocomplete="off">
         <div class="login-logo"><span class="dot"></span><h1>vmworks</h1></div>
         <p class="login-sub">${esc(t('login.subtitle'))}</p>
         <div class="field">
@@ -119,7 +145,7 @@ function renderLogin(message) {
         </div>
         <div class="field">
           <label>${esc(t('login.password'))}</label>
-          <input type="password" name="password" autocomplete="current-password" />
+          <input type="password" name="password" autocomplete="new-password" />
         </div>
         <button class="btn btn-primary" style="width:100%;justify-content:center;margin-top:6px" type="submit">
           ${esc(t('login.submit'))}
@@ -150,42 +176,73 @@ function renderLogin(message) {
   if (inp) inp.focus();
 }
 
-/* ---------------- 应用框架 ---------------- */
+/* ---------------- 骨架 ---------------- */
 
-const NAV = ['overview', 'nodes', 'vms', 'events', 'settings'];
-
-function navHTML() {
-  return NAV.map(
-    (v) => `<div class="nav-item ${state.view === v ? 'active' : ''}" data-act="nav" data-view="${v}">${esc(t('nav.' + v))}</div>`
-  ).join('');
-}
-
-function renderShell() {
-  const root = $('#root');
-  root.innerHTML = `
-    <header class="topbar">
-      <div class="brand"><span class="dot"></span>vmworks <span class="sub">${esc(t('brand.sub'))}</span></div>
-      <nav class="nav" id="nav">${navHTML()}</nav>
-      <div class="topbar-right">
-        <div class="lang-switch">
-          <button data-act="lang" data-lang="zh" class="${LANG === 'zh' ? 'active' : ''}">中文</button>
-          <button data-act="lang" data-lang="en" class="${LANG === 'en' ? 'active' : ''}">EN</button>
+function buildShell() {
+  const u = state.user || {};
+  const ver = (state.meta && state.meta.version) || '';
+  $('#root').innerHTML = `
+    <div class="app">
+      <header class="topbar">
+        <div class="brand"><span class="dot"></span>vmworks ${ver ? `<span class="ver">${esc(ver)}</span>` : ''}</div>
+        <div class="top-search">
+          ${ICON.search}
+          <input id="global-search" type="text" placeholder="${esc(t('ui.search_ph'))}" value="${esc(state.q)}" />
         </div>
-        <span class="small mute">${esc((state.user && state.user.username) || '')}</span>
-        <button class="btn btn-ghost btn-sm" data-act="logout">${esc(t('action.logout'))}</button>
+        <div class="topbar-right">
+          <div class="lang-switch">
+            <button data-act="lang" data-lang="zh" class="${LANG === 'zh' ? 'active' : ''}">中文</button>
+            <button data-act="lang" data-lang="en" class="${LANG === 'en' ? 'active' : ''}">EN</button>
+          </div>
+          <span class="user-chip"><span class="avatar">${esc(String(u.username || 'a').slice(0, 1).toUpperCase())}</span>${esc(u.username || '')}</span>
+          <button class="btn btn-ghost btn-sm" data-act="sel-settings" title="${esc(t('tree.settings'))}">${ICON.gear}</button>
+          <button class="btn btn-ghost btn-sm" data-act="logout">${esc(t('action.logout'))}</button>
+        </div>
+      </header>
+      <div class="workspace">
+        <aside class="sidebar">
+          <div class="sidebar-head">${esc(t('tree.title'))}
+            <button class="btn btn-ghost btn-sm" data-act="refresh" title="${esc(t('action.refresh'))}">⟳</button>
+          </div>
+          <div class="tree" id="tree"></div>
+        </aside>
+        <section class="maincol">
+          <div class="tabbar" id="tabbar"></div>
+          <div class="content" id="content"></div>
+        </section>
       </div>
-    </header>
-    <main id="view" class="view"></main>
-    <div id="modal-root"></div>
-    <div id="toast-root"></div>`;
+      <footer class="dock" id="dock"></footer>
+      <div id="modal-root"></div>
+      <div id="toast-root"></div>
+    </div>`;
+
+  const search = $('#global-search');
+  if (search) {
+    search.addEventListener('input', () => {
+      state.q = search.value;
+      renderTree();
+    });
+  }
 }
 
-function setView(view) {
-  state.view = view;
-  if (location.hash !== '#/' + view) history.replaceState(null, '', '#/' + view);
-  const nav = $('#nav');
-  if (nav) nav.innerHTML = navHTML();
-  render();
+/* ---------------- 数据加载 ---------------- */
+
+async function loadAll() {
+  const [nodes, vms, events] = await Promise.all([
+    api('/api/nodes'),
+    api('/api/vms'),
+    api('/api/events?limit=200'),
+  ]);
+  state.nodes = nodes.nodes || [];
+  state.vms = vms.vms || [];
+  state.events = events.events || [];
+  if (!state.inited) {
+    state.inited = true;
+    // 首次进入时展开所有带虚拟机的节点
+    state.nodes.forEach((n) => {
+      if (state.vms.some((v) => v.node_id === n.id)) state.expanded[n.id] = true;
+    });
+  }
 }
 
 async function boot(force) {
@@ -196,44 +253,660 @@ async function boot(force) {
   } catch (e) {
     return;
   }
-  const view = (location.hash || '#/overview').replace('#/', '') || 'overview';
-  state.view = NAV.indexOf(view) >= 0 ? view : 'overview';
-  if (force) {
-    location.hash = '#/' + state.view;
+  const route = parseHash();
+  state.sel = route.sel;
+  state.tab = route.tab;
+  if (force && !location.hash) writeHash();
+  buildShell();
+  try {
+    await loadAll();
+  } catch (e) {
+    $('#content').innerHTML = `<div class="empty">${esc(e.message || t('err.request'))}</div>`;
+    return;
   }
-  renderShell();
-  await render();
+  render();
   startAutoRefresh();
 }
 
-async function render() {
-  const view = $('#view');
-  if (!view) return;
-  view.innerHTML = `<div class="empty">${esc(t('action.loading'))}</div>`;
+function parseHash() {
+  const raw = (location.hash || '').replace(/^#\/?/, '');
+  const p = raw.split('/').filter(Boolean);
+  if (!p.length) return { sel: { type: 'dc', id: '' }, tab: 'summary' };
+  if (p[0] === 'node' && p[1]) return { sel: { type: 'node', id: p[1] }, tab: p[2] || 'summary' };
+  if (p[0] === 'vm' && p[1]) return { sel: { type: 'vm', id: p[1] }, tab: p[2] || 'summary' };
+  if (p[0] === 'settings') return { sel: { type: 'settings', id: '' }, tab: p[1] || 'general' };
+  return { sel: { type: 'dc', id: '' }, tab: p[1] || 'summary' };
+}
+
+function writeHash() {
+  let h = '#/dc/' + state.tab;
+  if (state.sel.type === 'node') h = '#/node/' + state.sel.id + '/' + state.tab;
+  else if (state.sel.type === 'vm') h = '#/vm/' + state.sel.id + '/' + state.tab;
+  else if (state.sel.type === 'settings') h = '#/settings/' + state.tab;
+  if (location.hash !== h) history.replaceState(null, '', h);
+}
+
+/* ---------------- 渲染入口 ---------------- */
+
+function render() {
+  renderTree();
+  renderTabs();
+  renderContent();
+  renderDock();
+}
+
+function renderTree() {
+  const el = $('#tree');
+  if (!el) return;
+  const q = state.q.trim().toLowerCase();
+  const hit = (s) => !q || String(s || '').toLowerCase().indexOf(q) >= 0;
+
+  const nodes = state.nodes.filter((n) => hit(n.name) || hit(n.hostname) || hit(n.address));
+  const vmOf = (id) => state.vms.filter((v) => v.node_id === id && (hit(v.name) || hit(v.ip)));
+
+  let html = `
+    <div class="tree-item ${state.sel.type === 'dc' ? 'active' : ''}" data-act="sel-dc">
+      ${ICON.dc}<span class="label">${esc(t('tree.dc'))}</span>
+      <span class="mute small" style="margin-left:auto">${state.nodes.length}</span>
+    </div>`;
+
+  nodes.forEach((n) => {
+    const vms = vmOf(n.id);
+    const open = !!state.expanded[n.id];
+    const active = state.sel.type === 'node' && state.sel.id === n.id;
+    html += `
+      <div class="tree-item node ${active ? 'active' : ''}" data-act="sel-node" data-id="${esc(n.id)}">
+        <span class="tree-caret ${open ? 'open' : ''}" data-act="toggle-node" data-id="${esc(n.id)}">${ICON.caret}</span>
+        ${ICON.node}<span class="label">${esc(n.name)}</span>
+        <span class="dot-state ${n.online ? 'on' : 'off'}"></span>
+      </div>`;
+    if (open) {
+      vms.forEach((v) => {
+        const running = String(v.state || '').toLowerCase() === 'running';
+        const vactive = state.sel.type === 'vm' && state.sel.id === v.id;
+        html += `
+          <div class="tree-item vm ${vactive ? 'active' : ''}" data-act="sel-vm" data-id="${esc(v.id)}">
+            ${ICON.vm}<span class="label">${esc(v.name)}</span>
+            <span class="dot-state ${running ? 'run' : 'stop'}"></span>
+          </div>`;
+      });
+      if (!vms.length) html += `<div class="tree-empty" style="padding:4px 12px 6px 40px">${esc(t('ui.no_vms'))}</div>`;
+    }
+  });
+
+  if (!nodes.length) {
+    html += `<div class="tree-empty">${esc(state.q ? t('ui.search_none') : t('tree.empty'))}</div>`;
+  }
+
+  html += `<div class="tree-item service ${state.sel.type === 'settings' ? 'active' : ''}" data-act="sel-settings">
+      ${ICON.gear}<span class="label">${esc(t('tree.settings'))}</span>
+    </div>`;
+
+  el.innerHTML = html;
+}
+
+function tabsFor(type) {
+  return TABS[type] || ['summary'];
+}
+
+function renderTabs() {
+  const el = $('#tabbar');
+  if (!el) return;
+  const type = state.sel.type;
+  let title = t('tree.dc');
+  if (type === 'node') title = esc((state.nodes.find((n) => n.id === state.sel.id) || {}).name || '');
+  if (type === 'vm') title = esc((state.vms.find((v) => v.id === state.sel.id) || {}).name || '');
+  if (type === 'settings') title = esc(t('tree.settings'));
+
+  const tabs = tabsFor(type)
+    .map((k) => `<div class="tab ${state.tab === k ? 'active' : ''}" data-act="tab" data-tab="${k}">${esc(t('tab.' + k))}</div>`)
+    .join('');
+
+  el.innerHTML = `
+    ${type !== 'settings' ? `<span class="obj-title">${title}</span>` : ''}
+    ${tabs}
+    <div class="toolbar">${toolbarHTML()}</div>`;
+}
+
+function toolbarHTML() {
+  const t2 = state.sel.type;
+  const id = state.sel.id;
+  if (t2 === 'dc') {
+    return `<button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
+      <button class="btn btn-primary btn-sm" data-act="add-node">+ ${esc(t('nodes.add'))}</button>`;
+  }
+  if (t2 === 'node') {
+    const n = state.nodes.find((x) => x.id === id) || {};
+    const on = !!n.online;
+    return `<button class="btn btn-sm" data-act="node-terminal" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.terminal'))}</button>
+      <button class="btn btn-sm" data-act="node-exec" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.exec'))}</button>
+      <button class="btn btn-sm" data-act="node-inventory" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.inventory'))}</button>
+      <button class="btn btn-sm btn-danger" data-act="node-delete" data-id="${esc(id)}" data-name="${esc(n.name || '')}">${esc(t('action.delete'))}</button>`;
+  }
+  if (t2 === 'vm') {
+    const vm = state.vms.find((x) => x.id === id) || {};
+    const running = String(vm.state || '').toLowerCase() === 'running';
+    const online = vm.node_online !== false;
+    return `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(id)}" ${vm.ip ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+      <button class="btn btn-sm" data-act="vm-connect" data-id="${esc(id)}">${esc(t('vms.connect'))}</button>
+      <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="${running ? 'shutdown' : 'start'}" ${online ? '' : 'disabled'}>${esc(running ? t('vms.shutdown') : t('vms.start'))}</button>
+      <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="reboot" ${online && running ? '' : 'disabled'}>${esc(t('vms.reboot'))}</button>
+      <button class="btn btn-sm btn-danger" data-act="vm-action" data-id="${esc(id)}" data-vm-action="destroy" ${online && running ? '' : 'disabled'}>${esc(t('vms.forceoff'))}</button>
+      <button class="btn btn-sm" data-act="vm-actions" data-id="${esc(id)}" data-name="${esc(vm.name || '')}">&hellip;</button>`;
+  }
+  return '';
+}
+
+/* ---------------- 内容区 ---------------- */
+
+async function renderContent() {
+  const el = $('#content');
+  if (!el) return;
+  const type = state.sel.type;
+  el.innerHTML = `<div class="empty">${esc(t('action.loading'))}</div>`;
   try {
-    if (state.view === 'overview') await viewOverview(view);
-    else if (state.view === 'nodes') await viewNodes(view);
-    else if (state.view === 'vms') await viewVMs(view);
-    else if (state.view === 'events') await viewEvents(view);
-    else if (state.view === 'settings') viewSettings(view);
+    let html = '';
+    if (type === 'dc') html = dcView();
+    else if (type === 'node') html = await nodeView();
+    else if (type === 'vm') html = await vmView();
+    else html = settingsView();
+    el.innerHTML = html;
   } catch (e) {
-    view.innerHTML = `<div class="empty">${esc(e.message || t('err.request'))}</div>`;
+    el.innerHTML = `<div class="empty">${esc(e.message || t('err.request'))}</div>`;
   }
 }
 
-function startAutoRefresh() {
-  stopAutoRefresh();
-  state.timer = setInterval(() => {
-    if (document.hidden) return;
-    if ($('#modal-root .modal-mask')) return;
-    if (['overview', 'nodes', 'vms'].indexOf(state.view) < 0) return;
-    render();
-  }, 15000);
+/* ---------------- 数据中心 ---------------- */
+
+function dcView() {
+  if (state.tab === 'nodes') return dcNodes();
+  if (state.tab === 'vms') return dcVMs();
+  const s = {
+    nodes_total: state.nodes.length,
+    nodes_online: state.nodes.filter((n) => n.online).length,
+    vms_total: state.vms.length,
+    vms_running: state.vms.filter((v) => String(v.state || '').toLowerCase() === 'running').length,
+  };
+  const recent = state.events.slice(0, 8);
+  return `
+    <div class="stat-row">
+      <div class="stat"><div class="label">${esc(t('overview.nodes_total'))}</div><div class="value">${s.nodes_total}</div></div>
+      <div class="stat"><div class="label">${esc(t('overview.nodes_online'))}</div><div class="value">${s.nodes_online}<small>/ ${s.nodes_total}</small></div></div>
+      <div class="stat"><div class="label">${esc(t('overview.vms_total'))}</div><div class="value">${s.vms_total}</div></div>
+      <div class="stat"><div class="label">${esc(t('overview.vms_running'))}</div><div class="value">${s.vms_running}</div></div>
+    </div>
+    <div class="pane">
+      <div class="panel">
+        <div class="panel-head">${esc(t('overview.quickstart'))}</div>
+        <div class="panel-body">
+          <p class="hint">${esc(t('overview.quickstart_desc'))}</p>
+          <div class="row mt8">
+            <button class="btn btn-primary btn-sm" data-act="add-node">+ ${esc(t('nodes.add'))}</button>
+            <button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">${esc(t('ui.recent'))}</div>
+        <div class="table-wrap">
+          ${
+            recent.length
+              ? `<table class="table"><tbody>${recent
+                  .map(
+                    (e) => `<tr><td class="mono small nowrap mute" style="width:96px">${esc(fmtDate(e.ts))}</td>
+                    <td class="small">${esc(e.message)}</td></tr>`
+                  )
+                  .join('')}</tbody></table>`
+              : `<div class="empty">${esc(t('events.empty'))}</div>`
+          }
+        </div>
+      </div>
+    </div>`;
 }
 
-function stopAutoRefresh() {
-  if (state.timer) clearInterval(state.timer);
-  state.timer = null;
+function dcNodes() {
+  return `
+    <div class="panel">
+      <div class="panel-head">${esc(t('nodes.title'))}<span class="mute small">${state.nodes.length}</span></div>
+      <div class="table-wrap">
+        ${
+          state.nodes.length
+            ? `<table class="table"><thead><tr>
+                <th>${esc(t('nodes.name'))}</th><th>${esc(t('nodes.status'))}</th><th>${esc(t('nodes.host'))}</th>
+                <th>${esc(t('nodes.address'))}</th><th>${esc(t('nodes.cpu'))}</th><th>${esc(t('nodes.memory'))}</th>
+                <th>${esc(t('nodes.disk'))}</th><th>${esc(t('nodes.vms'))}</th><th>${esc(t('nodes.last_seen'))}</th>
+              </tr></thead><tbody>
+              ${state.nodes
+                .map(
+                  (n) => `<tr class="clickable" data-act="sel-node" data-id="${esc(n.id)}">
+                  <td><strong>${esc(n.name)}</strong>${n.mode === 'listen' ? ` <span class="small mute">(${esc(t('nodes.mode_listen'))})</span>` : ''}</td>
+                  <td>${nodeStatusBadge(n)}</td>
+                  <td class="mono small">${esc(n.hostname || '—')}</td>
+                  <td class="mono small">${esc(n.address || '—')}</td>
+                  <td class="small">${n.cpu || '—'}</td>
+                  <td class="small">${fmtMem(n.mem_mb)}</td>
+                  <td class="small">${fmtGB(n.disk_free_gb)}</td>
+                  <td class="small">${n.vm_count || 0}${n.vms_running ? ` <span class="mute">(${n.vms_running} ${esc(t('state.running'))})</span>` : ''}</td>
+                  <td class="small mute">${esc(n.last_seen ? fmtAgo(n.last_seen) : '—')}</td>
+                </tr>`
+                )
+                .join('')}
+              </tbody></table>`
+            : `<div class="empty">${esc(t('nodes.empty'))}</div>`
+        }
+      </div>
+    </div>`;
+}
+
+function dcVMs() {
+  return `
+    <div class="panel">
+      <div class="panel-head">${esc(t('vms.title'))}<span class="mute small">${state.vms.length}</span></div>
+      ${vmsTable(state.vms)}
+    </div>`;
+}
+
+function vmsTable(list) {
+  if (!list.length) return `<div class="empty">${esc(t('vms.empty'))}</div>`;
+  return `<div class="table-wrap"><table class="table"><thead><tr>
+      <th>${esc(t('vms.name'))}</th><th>${esc(t('vms.state'))}</th><th>${esc(t('vms.node'))}</th>
+      <th>${esc(t('vms.vcpus'))}</th><th>${esc(t('vms.memory'))}</th><th>${esc(t('vms.ip'))}</th>
+      <th style="width:210px">${esc(t('vms.actions'))}</th>
+    </tr></thead><tbody>
+    ${list
+      .map((v) => {
+        const running = String(v.state || '').toLowerCase() === 'running';
+        return `<tr class="clickable" data-act="sel-vm" data-id="${esc(v.id)}">
+          <td><strong>${esc(v.name)}</strong>${v.os ? ` <span class="small mute">${esc(v.os)}</span>` : ''}</td>
+          <td>${vmStateBadge(v.state)}</td>
+          <td class="small"><span class="mono">${esc(v.node_name || '')}</span>
+            ${v.node_online ? '' : `<span class="small mute">(${esc(t('status.offline'))})</span>`}</td>
+          <td class="small">${v.vcpus || '—'}</td>
+          <td class="small">${fmtMem(v.memory_mb)}</td>
+          <td class="mono small">${esc(v.ip || '—')}</td>
+          <td class="actions" data-stop="1">
+            <button class="btn btn-sm" data-act="vm-connect" data-id="${esc(v.id)}">${esc(t('vms.connect'))}</button>
+            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(v.id)}" ${v.ip ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+            ${
+              running
+                ? `<button class="btn btn-sm" data-act="vm-action" data-id="${esc(v.id)}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>`
+                : `<button class="btn btn-sm" data-act="vm-action" data-id="${esc(v.id)}" data-vm-action="start">${esc(t('vms.start'))}</button>`
+            }
+          </td></tr>`;
+      })
+      .join('')}
+    </tbody></table></div>`;
+}
+
+/* ---------------- 节点 ---------------- */
+
+async function nodeView() {
+  const id = state.sel.id;
+  let data = null;
+  try {
+    data = await api('/api/nodes/' + id);
+  } catch (e) {
+    return `<div class="empty">${esc(e.message)}</div>`;
+  }
+  const n = data.node || {};
+  const vms = data.vms || [];
+  if (state.tab === 'vms') {
+    return `<div class="panel"><div class="panel-head">${esc(t('vms.title'))}<span class="mute small">${vms.length}</span></div>${vmsTable(vms)}</div>`;
+  }
+  if (state.tab === 'prepare') {
+    return `
+      <div class="panel">
+        <div class="panel-head">${esc(t('prep.title'))}
+          <div class="spacer"></div>
+          <button class="btn btn-sm" data-act="node-prepare" data-id="${esc(n.id)}" data-apply="0" ${data.online ? '' : 'disabled'}>${esc(t('prep.check'))}</button>
+          <button class="btn btn-sm btn-primary" data-act="node-prepare" data-id="${esc(n.id)}" data-apply="1" ${data.online ? '' : 'disabled'}>${esc(t('prep.apply'))}</button>
+        </div>
+        <div class="panel-body">
+          <p class="hint">${esc(t('prep.hint'))}</p>
+          <div id="prep-result" class="mt8"></div>
+        </div>
+      </div>`;
+  }
+  if (state.tab === 'tasks') {
+    const evs = (data.events || []).filter((e) => e.level !== 'info' || true);
+    return `<div class="panel"><div class="panel-head">${esc(t('tab.tasks'))}</div>
+      <div class="table-wrap">${
+        evs.length
+          ? `<table class="table"><tbody>${evs
+              .slice(0, 60)
+              .map(
+                (e) => `<tr><td class="mono small mute nowrap" style="width:110px">${esc(fmtDate(e.ts))}</td>
+                <td class="small">${esc(e.message)}</td></tr>`
+              )
+              .join('')}</tbody></table>`
+          : `<div class="empty">${esc(t('events.empty'))}</div>`
+      }</div></div>`;
+  }
+
+  const kv = [
+    [t('nodes.name'), esc(n.name)],
+    [t('nodes.status'), nodeStatusBadge({ online: data.online, status: n.status })],
+    [t('nodes.host'), `<span class="mono">${esc(n.hostname || '—')}</span>`],
+    [t('nodes.address'), `<span class="mono">${esc(n.address || '—')}</span>`],
+    ['OS', esc([n.os, n.arch, n.kernel].filter(Boolean).join(' / ')) || '—'],
+    [t('nodes.cpu'), n.cpu || '—'],
+    [t('nodes.memory'), fmtMem(n.mem_mb)],
+    [t('nodes.disk'), `${fmtGB(n.disk_free_gb)} / ${fmtGB(n.disk_gb)}`],
+    ['Agent', esc(n.agent_version || '—')],
+    ['libvirt', n.libvirt ? esc(n.hypervisor || 'yes') : 'no'],
+    [t('nodes.listen_addr'), `<span class="mono">${esc(n.listen_addr || '—')}</span>`],
+    [t('nodes.last_seen'), esc(n.last_seen ? fmtDate(n.last_seen) : '—')],
+  ];
+
+  return `
+    <div class="pane">
+      <div class="panel">
+        <div class="panel-head">${esc(t('ui.overview'))}</div>
+        <div class="proplist">
+          ${kv.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}
+        </div>
+        <div class="panel-head">${esc(t('vms.title'))}<span class="mute small">${vms.length}</span></div>
+        ${vmsTable(vms.slice(0, 8))}
+      </div>
+      <div class="panel">
+        <div class="panel-head">${esc(t('ui.actions'))}</div>
+        <div class="panel-body">
+          <div class="row tight">
+            <button class="btn btn-sm" data-act="node-terminal" data-id="${esc(n.id)}" ${data.online ? '' : 'disabled'}>${esc(t('nodes.terminal'))}</button>
+            <button class="btn btn-sm" data-act="node-exec" data-id="${esc(n.id)}" ${data.online ? '' : 'disabled'}>${esc(t('nodes.exec'))}</button>
+            <button class="btn btn-sm" data-act="node-inventory" data-id="${esc(n.id)}" ${data.online ? '' : 'disabled'}>${esc(t('nodes.inventory'))}</button>
+            <button class="btn btn-sm" data-act="tab-jump" data-tab="prepare">${esc(t('prep.title'))}</button>
+          </div>
+          <p class="hint mt8">${esc(t('node.tips'))}</p>
+        </div>
+        <div class="panel-head">${esc(t('ui.notes'))}</div>
+        <div class="panel-body">
+          <div class="kv">
+            <div class="k">ID</div><div class="v mono small">${esc(n.id)}</div>
+            <div class="k">${esc(t('nodes.mode'))}</div><div class="v small">${esc(n.mode === 'listen' ? t('nodes.mode_listen') : t('nodes.mode_dial'))}</div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ---------------- 虚拟机 ---------------- */
+
+async function vmView() {
+  const id = state.sel.id;
+  let data = null;
+  try {
+    data = await api('/api/vms/' + id);
+  } catch (e) {
+    return `<div class="empty">${esc(e.message)}</div>`;
+  }
+  const vm = data.vm || {};
+  const node = data.node || {};
+  const protos = data.protocols || [];
+
+  if (state.tab === 'hardware') {
+    const rows = [
+      [t('vms.vcpus'), vm.vcpus || '—'],
+      [t('vms.memory'), fmtMem(vm.memory_mb)],
+      [t('vms.ip'), `<span class="mono">${esc(vm.ip || '—')}</span>`],
+      ['VNC', vm.vnc_port ? `<span class="mono">127.0.0.1:${vm.vnc_port}</span>` : '—'],
+      ['UUID', `<span class="mono small">${esc(vm.uuid || '—')}</span>`],
+      ['OS', esc(vm.os || '—')],
+      [t('vms.autostart'), vm.autostart ? 'yes' : 'no'],
+      [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span>`],
+    ];
+    return `
+      <div class="pane">
+        <div class="panel"><div class="panel-head">${esc(t('tab.hardware'))}</div>
+          <div class="proplist">${rows.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
+        </div>
+        <div class="panel"><div class="panel-head">${esc(t('ui.notes'))}</div>
+          <div class="panel-body"><p class="hint">${esc(vm.notes || t('ui.no_notes'))}</p></div>
+        </div>
+      </div>`;
+  }
+
+  if (state.tab === 'connections') {
+    return `
+      <div class="panel" style="margin-bottom:12px">
+        <div class="panel-head">${esc(t('conn.title'))}</div>
+        <div class="panel-body">
+          <div class="proto-grid">${protocolCards(vm, protos)}</div>
+          <p class="hint mt16">${esc(t('conn.tunnel_hint'))} <code>${esc(data.tunnel_ws || '')}?proto=vnc</code></p>
+        </div>
+      </div>`;
+  }
+
+  if (state.tab === 'settings') {
+    return `
+      <div class="panel">
+        <div class="panel-head">${esc(t('conn.settings'))}</div>
+        <div class="panel-body">
+          <div class="grid-2">
+            <div class="field"><label>${esc(t('conn.field_ip'))}</label><input type="text" id="vm-ip" value="${esc(vm.ip || '')}" placeholder="192.168.122.10" /></div>
+            <div class="field"><label>${esc(t('conn.field_os'))}</label><input type="text" id="vm-os" value="${esc(vm.os || '')}" placeholder="ubuntu 22.04" /></div>
+            <div class="field"><label>${esc(t('conn.field_ssh_user'))}</label><input type="text" id="vm-ssh-user" value="${esc(vm.ssh_user || '')}" placeholder="root" /></div>
+            <div class="field"><label>${esc(t('conn.field_ssh_port'))}</label><input type="number" id="vm-ssh-port" value="${vm.ssh_port || ''}" placeholder="22" /></div>
+            <div class="field"><label>${esc(t('conn.field_rdp_port'))}</label><input type="number" id="vm-rdp-port" value="${vm.rdp_port || ''}" placeholder="3389" /></div>
+            <div class="field"><label>${esc(t('conn.field_spice_port'))}</label><input type="number" id="vm-spice-port" value="${vm.spice_port || ''}" placeholder="5930" /></div>
+            <div class="field"><label>${esc(t('conn.field_rustdesk'))}</label><input type="text" id="vm-rustdesk" value="${esc(vm.rustdesk_id || '')}" /></div>
+            <div class="field"><label>${esc(t('conn.field_notes'))}</label><input type="text" id="vm-notes" value="${esc(vm.notes || '')}" /></div>
+          </div>
+          <button class="btn btn-primary btn-sm" data-act="vm-save-settings" data-id="${esc(vm.id)}">${esc(t('action.save'))}</button>
+        </div>
+      </div>`;
+  }
+
+  if (state.tab === 'tasks') {
+    const evs = state.events.filter((e) => e.vm_id === vm.id);
+    return `<div class="panel"><div class="panel-head">${esc(t('tab.tasks'))}</div>
+      <div class="table-wrap">${
+        evs.length
+          ? `<table class="table"><tbody>${evs
+              .map(
+                (e) => `<tr><td class="mono small mute nowrap" style="width:110px">${esc(fmtDate(e.ts))}</td>
+                <td class="small">${esc(e.message)}</td></tr>`
+              )
+              .join('')}</tbody></table>`
+          : `<div class="empty">${esc(t('events.empty'))}</div>`
+      }</div></div>`;
+  }
+
+  const rows = [
+    [t('vms.state'), vmStateBadge(vm.state)],
+    [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span> ${data.node_online === false ? `<span class="badge badge-offline">${esc(t('status.offline'))}</span>` : ''}`],
+    [t('vms.vcpus'), vm.vcpus || '—'],
+    [t('vms.memory'), fmtMem(vm.memory_mb)],
+    [t('vms.ip'), `<span class="mono">${esc(vm.ip || '—')}</span>`],
+    ['OS', esc(vm.os || '—')],
+    ['UUID', `<span class="mono small">${esc(vm.uuid || '—')}</span>`],
+    ['VNC', vm.vnc_port ? `<span class="mono">127.0.0.1:${vm.vnc_port}</span>` : '—'],
+    [t('vms.autostart'), vm.autostart ? 'yes' : 'no'],
+  ];
+  return `
+    <div class="pane">
+      <div class="panel">
+        <div class="panel-head">${esc(t('ui.overview'))}</div>
+        <div class="proplist">${rows.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
+        <div class="panel-head">${esc(t('ui.actions'))}</div>
+        <div class="panel-body">
+          <div class="row tight">
+            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}" ${vm.ip ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+            <button class="btn btn-sm" data-act="tab-jump" data-tab="connections">${esc(t('vms.connect'))}</button>
+            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="start">${esc(t('vms.start'))}</button>
+            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>
+            <button class="btn btn-sm" data-act="tab-jump" data-tab="settings">${esc(t('tab.settings'))}</button>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">${esc(t('ui.notes'))}</div>
+        <div class="panel-body"><p class="hint">${esc(vm.notes || t('ui.no_notes'))}</p></div>
+      </div>
+    </div>`;
+}
+
+function protocolCards(vm, protos) {
+  if (!protos.length) return `<div class="empty">${esc(t('conn.not_configured'))}</div>`;
+  return protos
+    .map((p) => {
+      const val = p.enabled ? p.uri || p.command || '' : t('conn.not_configured');
+      return `<div class="proto">
+        <div class="proto-head"><span class="proto-name">${esc(p.name)}</span>
+          ${p.enabled ? '<span class="badge badge-online">OK</span>' : `<span class="badge badge-offline">${esc(t('conn.not_configured'))}</span>`}
+        </div>
+        <div class="val">${esc(val)}</div>
+        <div class="row tight">
+          ${p.enabled ? `<button class="btn btn-sm" data-act="copy" data-copy="${esc(p.uri || p.command || '')}">${esc(t('action.copy'))}</button>` : ''}
+          ${p.name === 'ssh' && p.enabled ? `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}">${esc(t('conn.web_terminal'))}</button>` : ''}
+          ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${esc(vm.id)}/remote.rdp">${esc(t('conn.rdp_file'))}</a>` : ''}
+        </div>
+        ${p.command && p.enabled ? `<div class="muted small mt8 mono">${esc(p.command)}</div>` : ''}
+        ${p.note ? `<div class="muted small mt8">${esc(p.note)}</div>` : ''}
+      </div>`;
+    })
+    .join('');
+}
+
+/* ---------------- 设置 ---------------- */
+
+function settingsView() {
+  const meta = state.meta || {};
+  if (state.tab === 'security') {
+    return `
+      <div class="pane full">
+        <div class="panel">
+          <div class="panel-head">${esc(t('settings.password'))}</div>
+          <div class="panel-body">
+            <div class="grid-2">
+              <div class="field"><label>${esc(t('settings.old_password'))}</label><input type="password" id="old-pass" autocomplete="off" /></div>
+              <div class="field"><label>${esc(t('settings.new_password'))}</label><input type="password" id="new-pass" autocomplete="new-password" /></div>
+            </div>
+            <button class="btn btn-primary btn-sm" data-act="change-password">${esc(t('action.save'))}</button>
+          </div>
+        </div>
+      </div>`;
+  }
+  return `
+    <div class="pane">
+      <div class="panel">
+        <div class="panel-head">${esc(t('settings.title'))}</div>
+        <div class="proplist">
+          <div class="prop"><div class="k">${esc(t('settings.version'))}</div><div class="v mono">${esc(meta.version || '—')}</div></div>
+          <div class="prop"><div class="k">${esc(t('settings.data_dir'))}</div><div class="v mono small">${esc(meta.data_dir || '—')}</div></div>
+          <div class="prop"><div class="k">${esc(t('settings.language'))}</div><div class="v">${LANG === 'zh' ? '中文' : 'English'}</div></div>
+          <div class="prop"><div class="k">${esc(t('settings.mcp'))}</div><div class="v">${meta.mcp_enabled ? esc(t('settings.mcp_on')) : esc(t('settings.mcp_off'))}</div></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">${esc(t('ui.actions'))}</div>
+        <div class="panel-body">
+          <div class="row tight">
+            <button class="btn btn-sm" data-act="tab-jump" data-tab="security">${esc(t('settings.password'))}</button>
+            <button class="btn btn-sm" data-act="logout">${esc(t('action.logout'))}</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ---------------- 底部任务 / 日志 ---------------- */
+
+const TASK_KINDS = ['vm.', 'node.', 'prep'];
+
+function isTask(e) {
+  return TASK_KINDS.some((p) => String(e.kind || '').indexOf(p) === 0);
+}
+
+function renderDock() {
+  const el = $('#dock');
+  if (!el) return;
+  const open = state.dockOpen;
+  el.className = 'dock' + (open ? '' : ' collapsed');
+  const rows = (state.dock === 'tasks' ? state.events.filter(isTask) : state.events).slice(0, 120);
+  el.innerHTML = `
+    <div class="dock-head">
+      <div class="dock-tab ${state.dock === 'tasks' ? 'active' : ''}" data-act="dock-tab" data-dock="tasks">${esc(t('dock.tasks'))}</div>
+      <div class="dock-tab ${state.dock === 'log' ? 'active' : ''}" data-act="dock-tab" data-dock="log">${esc(t('dock.log'))}</div>
+      <div class="spacer"></div>
+      <span class="small mute">${rows.length}</span>
+      <button class="btn btn-ghost btn-sm" data-act="dock-toggle">${esc(open ? t('dock.collapse') : t('dock.expand'))}</button>
+    </div>
+    <div class="dock-body">
+      ${
+        rows.length
+          ? `<table class="table"><thead><tr>
+              <th style="width:104px">${esc(t('events.time'))}</th>
+              <th style="width:120px">${esc(t('events.kind'))}</th>
+              <th style="width:120px">${esc(t('vms.node'))}</th>
+              <th>${esc(t('events.message'))}</th>
+              <th style="width:70px">${esc(t('events.level'))}</th>
+            </tr></thead><tbody>
+            ${rows
+              .map(
+                (e) => `<tr class="${e.level === 'warn' ? 'err' : ''}">
+                <td class="mono small mute nowrap">${esc(fmtDate(e.ts))}</td>
+                <td class="small mono">${esc(e.kind)}</td>
+                <td class="small">${esc(nodeNameOf(e.node_id) || '—')}</td>
+                <td class="small">${esc(e.message)}</td>
+                <td>${e.level === 'warn' ? '<span class="badge badge-paused">warn</span>' : '<span class="badge badge-offline">info</span>'}</td>
+              </tr>`
+              )
+              .join('')}
+            </tbody></table>`
+          : `<div class="empty">${esc(t('events.empty'))}</div>`
+      }
+    </div>`;
+}
+
+function nodeNameOf(id) {
+  const n = state.nodes.find((x) => x.id === id);
+  return n ? n.name : '';
+}
+
+/* ---------------- 状态徽章 ---------------- */
+
+function nodeStatusBadge(n) {
+  if (n.online) return `<span class="badge badge-online">${esc(t('status.online'))}</span>`;
+  if (n.status === 'pending') return `<span class="badge badge-pending">${esc(t('status.pending'))}</span>`;
+  return `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`;
+}
+
+function vmStateBadge(s) {
+  const st = String(s || '').toLowerCase();
+  if (st === 'running') return `<span class="badge badge-running">${esc(t('state.running'))}</span>`;
+  if (st === 'shut off' || st === 'stopped' || st === 'shutdown') return `<span class="badge badge-stopped">${esc(t('state.stopped'))}</span>`;
+  if (st.indexOf('paus') === 0) return `<span class="badge badge-paused">${esc(t('state.paused'))}</span>`;
+  if (st === 'crashed') return `<span class="badge badge-error">${esc(t('state.crashed'))}</span>`;
+  return `<span class="badge badge-offline">${esc(s || t('state.other'))}</span>`;
+}
+
+/* ---------------- 导航 ---------------- */
+
+function select(type, id) {
+  state.sel = { type, id: id || '' };
+  state.tab = 'summary';
+  if (type === 'node') state.expanded[id] = true;
+  if (type === 'vm') {
+    const vm = state.vms.find((v) => v.id === id);
+    if (vm) state.expanded[vm.node_id] = true;
+  }
+  if (type === 'settings') state.tab = 'general';
+  writeHash();
+  render();
+}
+
+function setTab(tab) {
+  if (!tab) return;
+  state.tab = tab;
+  writeHash();
+  renderTabs();
+  renderContent();
+}
+
+function toggleNode(id) {
+  state.expanded[id] = !state.expanded[id];
+  renderTree();
 }
 
 /* ---------------- 弹窗 ---------------- */
@@ -258,117 +931,6 @@ function openModal(opts) {
       </div>
     </div>`;
   return root;
-}
-
-/* ---------------- 总览 ---------------- */
-
-async function viewOverview(el) {
-  const data = await api('/api/overview');
-  state.overview = data;
-  const s = data.stats || {};
-  const events = data.events || [];
-  el.innerHTML = `
-    <div class="page-head">
-      <div><h2>${esc(t('nav.overview'))}</h2><p>${esc(t('brand.sub'))} · v${esc(data.version || '')}</p></div>
-      <div class="spacer"></div>
-      <button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
-    </div>
-    <div class="stats">
-      <div class="stat"><div class="label">${esc(t('overview.nodes_total'))}</div><div class="value">${s.nodes_total || 0}</div></div>
-      <div class="stat"><div class="label">${esc(t('overview.nodes_online'))}</div><div class="value">${s.nodes_online || 0}
-        <small>/ ${s.nodes_total || 0}</small></div></div>
-      <div class="stat"><div class="label">${esc(t('overview.vms_total'))}</div><div class="value">${s.vms_total || 0}</div></div>
-      <div class="stat"><div class="label">${esc(t('overview.vms_running'))}</div><div class="value">${s.vms_running || 0}</div></div>
-    </div>
-    <div class="card" style="margin-bottom:16px">
-      <div class="card-head">${esc(t('overview.quickstart'))}<div class="spacer"></div>
-        <button class="btn btn-primary btn-sm" data-act="add-node">+ ${esc(t('nodes.add'))}</button></div>
-      <div class="card-body hint">${esc(t('overview.quickstart_desc'))}</div>
-    </div>
-    <div class="card">
-      <div class="card-head">${esc(t('overview.recent'))}</div>
-      <div class="table-wrap">
-        ${
-          events.length
-            ? `<table class="table"><thead><tr><th>${esc(t('events.time'))}</th><th>${esc(t('events.kind'))}</th><th>${esc(t('events.message'))}</th></tr></thead><tbody>
-              ${events
-                .map(
-                  (e) => `<tr><td class="mono small">${esc(fmtDate(e.ts))}</td><td class="small">${esc(e.kind)}</td><td>${esc(e.message)}</td></tr>`
-                )
-                .join('')}
-            </tbody></table>`
-            : `<div class="empty">${esc(t('overview.no_events'))}</div>`
-        }
-      </div>
-    </div>`;
-}
-
-/* ---------------- 节点 ---------------- */
-
-function nodeStatusBadge(n) {
-  if (n.online) return `<span class="badge badge-online">${esc(t('status.online'))}</span>`;
-  if (n.status === 'pending') return `<span class="badge badge-pending">${esc(t('status.pending'))}</span>`;
-  return `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`;
-}
-
-async function viewNodes(el) {
-  const data = await api('/api/nodes');
-  state.nodes = data.nodes || [];
-  const q = state.filters.node.toLowerCase();
-  const nodes = state.nodes.filter((n) => !q || (n.name + ' ' + n.hostname + ' ' + n.address).toLowerCase().indexOf(q) >= 0);
-  el.innerHTML = `
-    <div class="page-head">
-      <div><h2>${esc(t('nodes.title'))}</h2><p>${esc(t('nodes.desc'))}</p></div>
-      <div class="spacer"></div>
-      <input class="search" id="node-search" placeholder="${esc(t('action.search'))}" value="${esc(state.filters.node)}" />
-      <button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
-      <button class="btn btn-primary btn-sm" data-act="add-node">+ ${esc(t('nodes.add'))}</button>
-    </div>
-    <div class="card">
-      <div class="table-wrap">
-        ${
-          nodes.length
-            ? `<table class="table">
-          <thead><tr>
-            <th>${esc(t('nodes.name'))}</th><th>${esc(t('nodes.status'))}</th><th>${esc(t('nodes.host'))}</th>
-            <th>${esc(t('nodes.address'))}</th><th>${esc(t('nodes.cpu'))}</th><th>${esc(t('nodes.memory'))}</th>
-            <th>${esc(t('nodes.disk'))}</th><th>${esc(t('nodes.vms'))}</th><th>${esc(t('nodes.last_seen'))}</th>
-            <th>${esc(t('nodes.actions'))}</th>
-          </tr></thead><tbody>
-          ${nodes
-            .map(
-              (n) => `<tr>
-              <td><strong>${esc(n.name)}</strong>${n.mode === 'listen' ? ` <span class="small mute">(${esc(t('nodes.mode_listen'))})</span>` : ''}</td>
-              <td>${nodeStatusBadge(n)}</td>
-              <td class="mono small">${esc(n.hostname || '—')}</td>
-              <td class="mono small">${esc(n.address || '—')}</td>
-              <td class="small">${n.cpu || '—'}</td>
-              <td class="small">${fmtMem(n.mem_mb)}</td>
-              <td class="small">${fmtGB(n.disk_free_gb)}</td>
-              <td class="small">${n.vm_count || 0}${n.vms_running ? ` <span class="mute">(${n.vms_running} ${esc(t('state.running'))})</span>` : ''}</td>
-              <td class="small mute">${esc(n.last_seen ? fmtAgo(n.last_seen) : '—')}</td>
-              <td class="actions">
-                <button class="btn btn-sm" data-act="node-terminal" data-id="${n.id}" ${n.online ? '' : 'disabled'}>${esc(t('nodes.terminal'))}</button>
-                <button class="btn btn-sm" data-act="node-exec" data-id="${n.id}" ${n.online ? '' : 'disabled'}>${esc(t('nodes.exec'))}</button>
-                <button class="btn btn-sm" data-act="node-detail" data-id="${n.id}">${esc(t('nodes.detail'))}</button>
-                <button class="btn btn-sm btn-danger" data-act="node-delete" data-id="${n.id}" data-name="${esc(n.name)}">${esc(t('action.delete'))}</button>
-              </td>
-            </tr>`
-            )
-            .join('')}
-          </tbody></table>`
-            : `<div class="empty">${esc(t('nodes.empty'))}</div>`
-        }
-      </div>
-    </div>`;
-
-  const search = $('#node-search');
-  if (search) {
-    search.addEventListener('input', () => {
-      state.filters.node = search.value;
-      viewNodes(el);
-    });
-  }
 }
 
 async function openAddNode() {
@@ -431,76 +993,11 @@ async function createNode() {
         <p class="small mute mt8">${esc(t('add.once'))}</p>
       </div>`;
     const foot = $('.modal-foot');
-    if (foot) foot.innerHTML = `<button class="btn" data-act="close-modal">${esc(t('action.close'))}</button>
-      <button class="btn btn-primary" data-act="goto-nodes">${esc(t('add.done'))}</button>`;
-  } catch (e) {
-    toast(e.message, true);
-  }
-}
-
-async function openNodeDetail(id) {
-  try {
-    const data = await api('/api/nodes/' + id);
-    const n = data.node;
-    const vms = data.vms || [];
-    const events = data.events || [];
-    openModal({
-      wide: true,
-      title: n.name,
-      body: `
-        <div class="row" style="margin-bottom:14px">${nodeStatusBadge({ online: data.online, status: n.status })}
-          <span class="small mute">${esc(n.id)}</span></div>
-        <div class="kv" style="margin-bottom:18px">
-          <div class="k">${esc(t('nodes.host'))}</div><div class="v mono">${esc(n.hostname || '—')}</div>
-          <div class="k">${esc(t('nodes.address'))}</div><div class="v mono">${esc(n.address || '—')}</div>
-          <div class="k">OS</div><div class="v">${esc([n.os, n.arch, n.kernel].filter(Boolean).join(' / ') || '—')}</div>
-          <div class="k">${esc(t('nodes.cpu'))}</div><div class="v">${n.cpu || '—'}</div>
-          <div class="k">${esc(t('nodes.memory'))}</div><div class="v">${fmtMem(n.mem_mb)}</div>
-          <div class="k">${esc(t('nodes.disk'))}</div><div class="v">${fmtGB(n.disk_free_gb)} / ${fmtGB(n.disk_gb)}</div>
-          <div class="k">Agent</div><div class="v">${esc(n.agent_version || '—')}</div>
-          <div class="k">libvirt</div><div class="v">${n.libvirt ? (n.hypervisor || 'yes') : 'no'}</div>
-          <div class="k">${esc(t('nodes.listen_addr'))}</div><div class="v mono">${esc(n.listen_addr || '—')}</div>
-        </div>
-        <div class="card-head" style="border-top:1px solid var(--border);padding-left:0">${esc(t('vms.title'))} (${vms.length})</div>
-        <div class="table-wrap" style="margin-bottom:16px">
-          ${
-            vms.length
-              ? `<table class="table"><thead><tr><th>${esc(t('vms.name'))}</th><th>${esc(t('vms.state'))}</th>
-                 <th>${esc(t('vms.vcpus'))}</th><th>${esc(t('vms.memory'))}</th><th>${esc(t('vms.ip'))}</th></tr></thead><tbody>
-                 ${vms
-                   .map(
-                     (v) => `<tr><td>${esc(v.name)}</td><td>${vmStateBadge(v.state)}</td><td>${v.vcpus || '—'}</td>
-                     <td class="small">${fmtMem(v.memory_mb)}</td><td class="mono small">${esc(v.ip || '—')}</td></tr>`
-                   )
-                   .join('')}
-                 </tbody></table>`
-              : `<div class="empty">${esc(t('vms.empty'))}</div>`
-          }
-        </div>
-        <div class="card-head" style="border-top:1px solid var(--border);padding-left:0">
-          ${esc(t('prep.title'))}
-          <div class="spacer"></div>
-          <button class="btn btn-sm" data-act="node-prepare" data-id="${n.id}" data-apply="0" ${data.online ? '' : 'disabled'}>${esc(t('prep.check'))}</button>
-          <button class="btn btn-sm btn-primary" data-act="node-prepare" data-id="${n.id}" data-apply="1" ${data.online ? '' : 'disabled'}>${esc(t('prep.apply'))}</button>
-        </div>
-        <div id="prep-result" class="mt8" style="margin-bottom:16px"></div>
-        <div class="card-head" style="border-top:1px solid var(--border);padding-left:0">${esc(t('events.title'))}</div>
-        <div class="table-wrap">
-          ${
-            events.length
-              ? `<table class="table"><tbody>${events
-                  .slice(0, 20)
-                  .map((e) => `<tr><td class="small mono nowrap">${esc(fmtDate(e.ts))}</td><td class="small">${esc(e.message)}</td></tr>`)
-                  .join('')}</tbody></table>`
-              : `<div class="empty">${esc(t('events.empty'))}</div>`
-          }
-        </div>`,
-      footer: `
-        <button class="btn" data-act="node-inventory" data-id="${n.id}" ${data.online ? '' : 'disabled'}>${esc(t('nodes.inventory'))}</button>
-        <button class="btn" data-act="node-terminal" data-id="${n.id}" ${data.online ? '' : 'disabled'}>${esc(t('nodes.terminal'))}</button>
-        <button class="btn" data-act="node-exec" data-id="${n.id}" ${data.online ? '' : 'disabled'}>${esc(t('nodes.exec'))}</button>
-        <button class="btn btn-primary" data-act="close-modal">${esc(t('action.close'))}</button>`,
-    });
+    if (foot)
+      foot.innerHTML = `<button class="btn" data-act="close-modal">${esc(t('action.close'))}</button>
+        <button class="btn btn-primary" data-act="goto-nodes">${esc(t('add.done'))}</button>`;
+    await loadAll();
+    renderTree();
   } catch (e) {
     toast(e.message, true);
   }
@@ -516,7 +1013,7 @@ function openNodeExec(id) {
       </div>
       <pre class="code hidden" id="exec-out" style="max-height:320px;overflow:auto"></pre>`,
     footer: `<button class="btn" data-act="close-modal">${esc(t('action.close'))}</button>
-      <button class="btn btn-primary" data-act="run-exec" data-id="${id}">${esc(t('nodes.exec'))}</button>`,
+      <button class="btn btn-primary" data-act="run-exec" data-id="${esc(id)}">${esc(t('nodes.exec'))}</button>`,
   });
   $('#exec-cmd').focus();
 }
@@ -532,6 +1029,65 @@ async function runNodeExec(id) {
     out.textContent = (res.stdout || '') + (res.stderr ? '\n[stderr]\n' + res.stderr : '') + `\n\n[exit ${res.exit_code}] ${res.duration_ms}ms`;
   } catch (e) {
     out.textContent = e.message;
+  }
+}
+
+function openVMActions(id, name) {
+  openModal({
+    title: name,
+    body: `
+      <div class="row">
+        <button class="btn" data-act="vm-action" data-id="${esc(id)}" data-vm-action="start">${esc(t('vms.start'))}</button>
+        <button class="btn" data-act="vm-action" data-id="${esc(id)}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>
+        <button class="btn" data-act="vm-action" data-id="${esc(id)}" data-vm-action="reboot">${esc(t('vms.reboot'))}</button>
+        <button class="btn" data-act="vm-action" data-id="${esc(id)}" data-vm-action="suspend">${esc(t('state.paused'))}</button>
+        <button class="btn btn-danger" data-act="vm-action" data-id="${esc(id)}" data-vm-action="destroy">${esc(t('vms.forceoff'))}</button>
+      </div>
+      <p class="small mute mt16">${esc(t('vms.force_confirm', { name }))}</p>`,
+    footer: `<button class="btn" data-act="close-modal">${esc(t('action.close'))}</button>`,
+  });
+}
+
+async function vmAction(id, action) {
+  try {
+    const res = await api('/api/vms/' + id + '/action', { method: 'POST', body: { action } });
+    if (res.exit_code !== 0) toast((res.output || '').trim() || 'exit ' + res.exit_code, true);
+    else toast(t('vms.action_ok'));
+    setTimeout(async () => {
+      try {
+        await loadAll();
+      } catch (e) {}
+      render();
+    }, 900);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function saveVMSettings(id) {
+  const num = (v) => {
+    const n = parseInt(v, 10);
+    return isNaN(n) ? 0 : n;
+  };
+  try {
+    await api('/api/vms/' + id, {
+      method: 'PATCH',
+      body: {
+        ip: $('#vm-ip').value.trim(),
+        os: $('#vm-os').value.trim(),
+        ssh_user: $('#vm-ssh-user').value.trim(),
+        ssh_port: num($('#vm-ssh-port').value),
+        rdp_port: num($('#vm-rdp-port').value),
+        spice_port: num($('#vm-spice-port').value),
+        rustdesk_id: $('#vm-rustdesk').value.trim(),
+        notes: $('#vm-notes').value.trim(),
+      },
+    });
+    toast(t('conn.saved'));
+    await loadAll();
+    render();
+  } catch (e) {
+    toast(e.message, true);
   }
 }
 
@@ -591,13 +1147,9 @@ function renderPrepReport(rep) {
     .map(
       (it) => `<tr>
         <td class="small">${esc(it.title)}</td>
-        <td class="nowrap">${prepBadge(it.status)}${
-        it.fixable ? ` <span class="small mute">${esc(t('prep.auto'))}</span>` : ''
-      }</td>
+        <td class="nowrap">${prepBadge(it.status)}${it.fixable ? ` <span class="small mute">${esc(t('prep.auto'))}</span>` : ''}</td>
         <td class="small">${esc(it.detail || '')}${
-        it.hint && it.status !== 'ok' && it.status !== 'skip'
-          ? `<div class="mute">→ ${esc(it.hint)}</div>`
-          : ''
+        it.hint && it.status !== 'ok' && it.status !== 'skip' ? `<div class="mute">→ ${esc(it.hint)}</div>` : ''
       }</td></tr>`
     )
     .join('');
@@ -617,7 +1169,7 @@ function renderPrepReport(rep) {
       <div class="k">${esc(t('prep.kernel_args'))}</div><div class="v mono small">${esc(rep.kernel_args || '—')}</div>
     </div>
     ${gpuTable}
-    <div class="table-wrap" style="max-height:300px;overflow:auto">
+    <div class="table-wrap" style="max-height:320px;overflow:auto">
       <table class="table"><thead><tr>
         <th>${esc(t('prep.item'))}</th><th>${esc(t('prep.status'))}</th><th>${esc(t('prep.detail'))}</th>
       </tr></thead><tbody>${itemRows || `<tr><td colspan="3" class="small mute">${esc(t('prep.empty'))}</td></tr>`}</tbody></table>
@@ -628,204 +1180,7 @@ function renderPrepReport(rep) {
              <ul style="margin:6px 0 0 18px">${applied.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div>`
         : ''
     }
-    ${
-      rep.needs_reboot
-        ? `<div class="small" style="margin-top:10px;color:var(--amber)">${esc(t('prep.reboot_hint'))}</div>`
-        : ''
-    }`;
-}
-
-/* ---------------- 虚拟机 ---------------- */
-
-function vmStateBadge(s) {
-  const st = String(s || '').toLowerCase();
-  if (st === 'running') return `<span class="badge badge-running">${esc(t('state.running'))}</span>`;
-  if (st === 'shut off' || st === 'stopped' || st === 'shutdown') return `<span class="badge badge-stopped">${esc(t('state.stopped'))}</span>`;
-  if (st.indexOf('paus') === 0) return `<span class="badge badge-paused">${esc(t('state.paused'))}</span>`;
-  if (st === 'crashed') return `<span class="badge badge-error">${esc(t('state.crashed'))}</span>`;
-  return `<span class="badge badge-offline">${esc(s || t('state.other'))}</span>`;
-}
-
-async function viewVMs(el) {
-  const data = await api('/api/vms');
-  state.vms = data.vms || [];
-  const q = state.filters.vm.toLowerCase();
-  const nodeFilter = state.filters.vmNode;
-  const nodeOpts = [{ id: '', name: t('action.all') }].concat(
-    Array.from(new Set(state.vms.map((v) => v.node_id))).map((id) => {
-      const found = state.vms.find((v) => v.node_id === id);
-      return { id, name: (found && found.node_name) || id };
-    })
-  );
-  const vms = state.vms.filter(
-    (v) => (!q || (v.name + ' ' + (v.ip || '')).toLowerCase().indexOf(q) >= 0) && (!nodeFilter || v.node_id === nodeFilter)
-  );
-
-  el.innerHTML = `
-    <div class="page-head">
-      <div><h2>${esc(t('vms.title'))}</h2><p>${esc(t('vms.desc'))}</p></div>
-      <div class="spacer"></div>
-      <input class="search" id="vm-search" placeholder="${esc(t('action.search'))}" value="${esc(state.filters.vm)}" />
-      <select id="vm-node-filter" class="search">
-        ${nodeOpts.map((n) => `<option value="${esc(n.id)}" ${n.id === nodeFilter ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}
-      </select>
-      <button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
-    </div>
-    <div class="card">
-      <div class="table-wrap">
-        ${
-          vms.length
-            ? `<table class="table">
-          <thead><tr><th>${esc(t('vms.name'))}</th><th>${esc(t('vms.state'))}</th><th>${esc(t('vms.node'))}</th>
-            <th>${esc(t('vms.vcpus'))}</th><th>${esc(t('vms.memory'))}</th><th>${esc(t('vms.ip'))}</th>
-            <th>${esc(t('vms.actions'))}</th></tr></thead><tbody>
-          ${vms
-            .map((v) => {
-              const running = String(v.state || '').toLowerCase() === 'running';
-              return `<tr>
-                <td><strong>${esc(v.name)}</strong>${v.os ? ` <span class="small mute">${esc(v.os)}</span>` : ''}</td>
-                <td>${vmStateBadge(v.state)}</td>
-                <td class="small"><span class="mono">${esc(v.node_name || '')}</span>
-                  ${v.node_online ? '' : `<span class="small mute">(${esc(t('status.offline'))})</span>`}</td>
-                <td class="small">${v.vcpus || '—'}</td>
-                <td class="small">${fmtMem(v.memory_mb)}</td>
-                <td class="mono small">${esc(v.ip || '—')}</td>
-                <td class="actions">
-                  <button class="btn btn-sm" data-act="vm-connect" data-id="${v.id}">${esc(t('vms.connect'))}</button>
-                  <button class="btn btn-sm" data-act="vm-terminal" data-id="${v.id}" ${v.ip ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
-                  ${
-                    running
-                      ? `<button class="btn btn-sm" data-act="vm-action" data-id="${v.id}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>`
-                      : `<button class="btn btn-sm" data-act="vm-action" data-id="${v.id}" data-vm-action="start">${esc(t('vms.start'))}</button>`
-                  }
-                  <button class="btn btn-sm" data-act="vm-actions" data-id="${v.id}" data-name="${esc(v.name)}">&hellip;</button>
-                </td></tr>`;
-            })
-            .join('')}
-          </tbody></table>`
-            : `<div class="empty">${esc(t('vms.empty'))}</div>`
-        }
-      </div>
-    </div>`;
-
-  const search = $('#vm-search');
-  search.addEventListener('input', () => {
-    state.filters.vm = search.value;
-    viewVMs(el);
-  });
-  $('#vm-node-filter').addEventListener('change', (e) => {
-    state.filters.vmNode = e.target.value;
-    viewVMs(el);
-  });
-}
-
-async function vmAction(id, action) {
-  try {
-    const res = await api('/api/vms/' + id + '/action', { method: 'POST', body: { action } });
-    if (res.exit_code !== 0) toast((res.output || '').trim() || 'exit ' + res.exit_code, true);
-    else toast(t('vms.action_ok'));
-    setTimeout(render, 900);
-  } catch (e) {
-    toast(e.message, true);
-  }
-}
-
-function openVMActions(id, name) {
-  openModal({
-    title: name,
-    body: `
-      <div class="row">
-        <button class="btn" data-act="vm-action" data-id="${id}" data-vm-action="start">${esc(t('vms.start'))}</button>
-        <button class="btn" data-act="vm-action" data-id="${id}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>
-        <button class="btn" data-act="vm-action" data-id="${id}" data-vm-action="reboot">${esc(t('vms.reboot'))}</button>
-        <button class="btn btn-danger" data-act="vm-action" data-id="${id}" data-vm-action="destroy">${esc(t('vms.forceoff'))}</button>
-      </div>
-      <p class="small mute mt16">${esc(t('vms.force_confirm', { name }))}</p>`,
-    footer: `<button class="btn" data-act="close-modal">${esc(t('action.close'))}</button>`,
-  });
-}
-
-async function openVMConnection(id) {
-  try {
-    const data = await api('/api/vms/' + id + '/connection');
-    const vm = data.vm;
-    const protos = data.protocols || [];
-    const cards = protos
-      .map((p) => {
-        const val = p.enabled ? (p.uri || p.command || '') : t('conn.not_configured');
-        return `<div class="proto">
-          <div class="proto-head"><span class="proto-name">${esc(p.name)}</span>
-            ${p.enabled ? '<span class="badge badge-online">OK</span>' : `<span class="badge badge-offline">${esc(t('conn.not_configured'))}</span>`}
-          </div>
-          <div class="val">${esc(val)}</div>
-          <div class="row tight">
-            ${p.enabled ? `<button class="btn btn-sm" data-act="copy" data-copy="${esc(p.uri || p.command || '')}">${esc(t('action.copy'))}</button>` : ''}
-            ${p.name === 'ssh' && p.enabled ? `<button class="btn btn-sm" data-act="vm-terminal" data-id="${vm.id}">${esc(t('conn.web_terminal'))}</button>` : ''}
-            ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${vm.id}/remote.rdp">${esc(t('conn.rdp_file'))}</a>` : ''}
-          </div>
-          ${p.command && p.enabled ? `<div class="muted small mt8 mono">${esc(p.command)}</div>` : ''}
-          ${p.note ? `<div class="muted small mt8">${esc(p.note)}</div>` : ''}
-        </div>`;
-      })
-      .join('');
-
-    openModal({
-      wide: true,
-      title: vm.name + ' · ' + t('conn.title'),
-      body: `
-        <div class="row small mute" style="margin-bottom:12px">
-          <span>${esc(t('vms.node'))}: <span class="mono">${esc(data.node.name || '')}</span></span>
-          <span>${esc(t('vms.state'))}: </span>${vmStateBadge(vm.state)}
-          <span class="mono">${esc(vm.uuid || '')}</span>
-        </div>
-        <div class="proto-grid">${cards}</div>
-        <div class="hint mt16">${esc(t('conn.tunnel_hint'))} <code>${esc(data.tunnel_ws)}?proto=vnc</code></div>
-        <details class="mt16">
-          <summary class="small dim" style="cursor:pointer">${esc(t('conn.settings'))}</summary>
-          <div class="grid-2 mt16">
-            <div class="field"><label>${esc(t('conn.field_ip'))}</label><input type="text" id="vm-ip" value="${esc(vm.ip || '')}" placeholder="192.168.122.10" /></div>
-            <div class="field"><label>${esc(t('conn.field_os'))}</label><input type="text" id="vm-os" value="${esc(vm.os || '')}" placeholder="ubuntu 22.04" /></div>
-            <div class="field"><label>${esc(t('conn.field_ssh_user'))}</label><input type="text" id="vm-ssh-user" value="${esc(vm.ssh_user || '')}" placeholder="root" /></div>
-            <div class="field"><label>${esc(t('conn.field_ssh_port'))}</label><input type="number" id="vm-ssh-port" value="${vm.ssh_port || ''}" placeholder="22" /></div>
-            <div class="field"><label>${esc(t('conn.field_rdp_port'))}</label><input type="number" id="vm-rdp-port" value="${vm.rdp_port || ''}" placeholder="3389" /></div>
-            <div class="field"><label>${esc(t('conn.field_spice_port'))}</label><input type="number" id="vm-spice-port" value="${vm.spice_port || ''}" placeholder="5930" /></div>
-            <div class="field"><label>${esc(t('conn.field_rustdesk'))}</label><input type="text" id="vm-rustdesk" value="${esc(vm.rustdesk_id || '')}" /></div>
-            <div class="field"><label>${esc(t('conn.field_notes'))}</label><input type="text" id="vm-notes" value="${esc(vm.notes || '')}" /></div>
-          </div>
-          <button class="btn btn-primary btn-sm" data-act="vm-save-settings" data-id="${vm.id}">${esc(t('action.save'))}</button>
-        </details>`,
-      footer: `<button class="btn" data-act="close-modal">${esc(t('action.close'))}</button>`,
-    });
-  } catch (e) {
-    toast(e.message, true);
-  }
-}
-
-async function saveVMSettings(id) {
-  const num = (v) => {
-    const n = parseInt(v, 10);
-    return isNaN(n) ? 0 : n;
-  };
-  try {
-    await api('/api/vms/' + id, {
-      method: 'PATCH',
-      body: {
-        ip: $('#vm-ip').value.trim(),
-        os: $('#vm-os').value.trim(),
-        ssh_user: $('#vm-ssh-user').value.trim(),
-        ssh_port: num($('#vm-ssh-port').value),
-        rdp_port: num($('#vm-rdp-port').value),
-        spice_port: num($('#vm-spice-port').value),
-        rustdesk_id: $('#vm-rustdesk').value.trim(),
-        notes: $('#vm-notes').value.trim(),
-      },
-    });
-    toast(t('conn.saved'));
-    closeModal();
-    render();
-  } catch (e) {
-    toast(e.message, true);
-  }
+    ${rep.needs_reboot ? `<div class="small" style="margin-top:10px;color:var(--amber)">${esc(t('prep.reboot_hint'))}</div>` : ''}`;
 }
 
 /* ---------------- 终端 ---------------- */
@@ -927,16 +1282,26 @@ function terminalSession(opts) {
   return { close: cleanup };
 }
 
+function openNodeTerminal(id) {
+  if (document.querySelector('.term-overlay')) return;
+  const node = state.nodes.find((n) => n.id === id);
+  terminalSession({
+    title: (node ? node.name : id) + ' · shell',
+    path: '/api/nodes/' + id + '/terminal',
+    query: { cols: 100, rows: 30 },
+  });
+}
+
 function openVMSSH(vmId, vmName) {
   openModal({
     title: t('conn.ssh_login') + ' · ' + (vmName || ''),
     body: `
-      <div class="field"><label>${esc(t('conn.username'))}</label><input type="text" id="ssh-user" placeholder="root" value="" /></div>
-      <div class="field"><label>${esc(t('conn.password'))}</label><input type="password" id="ssh-pass" /></div>
+      <div class="field"><label>${esc(t('conn.username'))}</label><input type="text" id="ssh-user" placeholder="root" value="" autocomplete="off" /></div>
+      <div class="field"><label>${esc(t('conn.password'))}</label><input type="password" id="ssh-pass" autocomplete="new-password" /></div>
       <div class="field"><label>${esc(t('conn.private_key'))}</label><textarea id="ssh-key" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></div>
       <p class="hint">SSH 流量经节点代理转发，无需服务端直连虚拟机网络。</p>`,
     footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
-      <button class="btn btn-primary" data-act="ssh-connect" data-id="${vmId}">${esc(t('conn.connect'))}</button>`,
+      <button class="btn btn-primary" data-act="ssh-connect" data-id="${esc(vmId)}">${esc(t('conn.connect'))}</button>`,
   });
 }
 
@@ -948,75 +1313,16 @@ function startSSH(id) {
     toast(t('conn.username') + ' / ' + t('conn.password'), true);
     return;
   }
+  const vm = state.vms.find((v) => v.id === id);
   closeModal();
   terminalSession({
-    title: 'ssh · ' + username,
+    title: 'ssh · ' + username + ' @ ' + (vm ? vm.name : ''),
     path: '/api/vms/' + id + '/terminal',
     init: { username, password, private_key: key, cols: 100, rows: 30 },
   });
 }
 
-/* ---------------- 事件 ---------------- */
-
-async function viewEvents(el) {
-  const data = await api('/api/events?limit=200');
-  const events = data.events || [];
-  el.innerHTML = `
-    <div class="page-head">
-      <div><h2>${esc(t('events.title'))}</h2><p>${esc(t('events.desc'))}</p></div>
-      <div class="spacer"></div>
-      <button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
-    </div>
-    <div class="card">
-      <div class="table-wrap">
-        ${
-          events.length
-            ? `<table class="table"><thead><tr><th>${esc(t('events.time'))}</th><th>${esc(t('events.level'))}</th>
-              <th>${esc(t('events.kind'))}</th><th>${esc(t('events.message'))}</th></tr></thead><tbody>
-              ${events
-                .map(
-                  (e) => `<tr><td class="mono small nowrap">${esc(fmtDate(e.ts))}</td>
-                  <td>${e.level === 'warn' ? '<span class="badge badge-paused">warn</span>' : '<span class="badge badge-offline">info</span>'}</td>
-                  <td class="small mono">${esc(e.kind)}</td><td class="small">${esc(e.message)}</td></tr>`
-                )
-                .join('')}
-              </tbody></table>`
-            : `<div class="empty">${esc(t('events.empty'))}</div>`
-        }
-      </div>
-    </div>`;
-}
-
-/* ---------------- 设置 ---------------- */
-
-function viewSettings(el) {
-  const meta = state.meta || {};
-  el.innerHTML = `
-    <div class="page-head"><div><h2>${esc(t('settings.title'))}</h2></div></div>
-    <div class="card" style="margin-bottom:16px">
-      <div class="card-head">${esc(t('settings.password'))}</div>
-      <div class="card-body">
-        <div class="grid-2">
-          <div class="field"><label>${esc(t('settings.old_password'))}</label><input type="password" id="old-pass" /></div>
-          <div class="field"><label>${esc(t('settings.new_password'))}</label><input type="password" id="new-pass" /></div>
-        </div>
-        <button class="btn btn-primary btn-sm" data-act="change-password">${esc(t('action.save'))}</button>
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-head">${esc(t('settings.mcp'))}</div>
-      <div class="card-body">
-        <div class="kv">
-          <div class="k">${esc(t('settings.mcp'))}</div>
-          <div class="v">${meta.mcp_enabled ? esc(t('settings.mcp_on')) : esc(t('settings.mcp_off'))}</div>
-          <div class="k">${esc(t('settings.version'))}</div><div class="v mono">${esc(meta.version || '')}</div>
-          <div class="k">${esc(t('settings.data_dir'))}</div><div class="v mono">${esc(meta.data_dir || '—')}</div>
-          <div class="k">${esc(t('settings.language'))}</div>
-          <div class="v">${LANG === 'zh' ? '中文' : 'English'}</div>
-        </div>
-      </div>
-    </div>`;
-}
+/* ---------------- 设置：修改密码 ---------------- */
 
 async function changePassword() {
   const oldP = $('#old-pass').value;
@@ -1035,22 +1341,82 @@ async function changePassword() {
   }
 }
 
+/* ---------------- 自动刷新 ---------------- */
+
+function startAutoRefresh() {
+  stopAutoRefresh();
+  state.timer = setInterval(async () => {
+    if (document.hidden) return;
+    if ($('#modal-root .modal-mask')) return;
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+    try {
+      await loadAll();
+    } catch (e) {
+      return;
+    }
+    renderTree();
+    renderTabs();
+    renderDock();
+    if (['summary', 'vms', 'nodes', 'tasks'].indexOf(state.tab) >= 0 && state.sel.type !== 'settings') {
+      renderContent();
+    }
+  }, 15000);
+}
+
+function stopAutoRefresh() {
+  if (state.timer) clearInterval(state.timer);
+  state.timer = null;
+}
+
 /* ---------------- 交互绑定 ---------------- */
 
 document.addEventListener('click', async (ev) => {
   const target = ev.target.closest('[data-act]');
   if (!target) return;
+  // 表格行内的按钮不应触发行的选中
+  if (target.tagName === 'BUTTON' || target.tagName === 'A') {
+    const row = target.closest('tr[data-act]');
+    if (row) ev.stopPropagation();
+  }
   const act = target.dataset.act;
   const id = target.dataset.id;
   const vm = state.vms.find((v) => v.id === id);
 
   switch (act) {
-    case 'nav':
-      setView(target.dataset.view);
+    case 'sel-dc':
+      select('dc', '');
+      break;
+    case 'sel-node':
+      select('node', id);
+      break;
+    case 'sel-vm':
+      select('vm', id);
+      break;
+    case 'sel-settings':
+      select('settings', '');
+      break;
+    case 'toggle-node':
+      ev.stopPropagation();
+      toggleNode(id);
+      break;
+    case 'tab':
+      setTab(target.dataset.tab);
+      break;
+    case 'tab-jump':
+      setTab(target.dataset.tab);
+      break;
+    case 'dock-tab':
+      state.dock = target.dataset.dock;
+      renderDock();
+      break;
+    case 'dock-toggle':
+      state.dockOpen = !state.dockOpen;
+      renderDock();
       break;
     case 'lang':
       setLang(target.dataset.lang);
-      renderShell();
+      buildShell();
       render();
       break;
     case 'logout':
@@ -1061,6 +1427,11 @@ document.addEventListener('click', async (ev) => {
       renderLogin();
       break;
     case 'refresh':
+      try {
+        await loadAll();
+      } catch (e) {
+        toast(e.message, true);
+      }
       render();
       break;
     case 'close-modal':
@@ -1077,19 +1448,11 @@ document.addEventListener('click', async (ev) => {
       break;
     case 'goto-nodes':
       closeModal();
-      setView('nodes');
-      break;
-    case 'node-detail':
-      openNodeDetail(id);
+      select('dc', '');
+      setTab('nodes');
       break;
     case 'node-terminal':
-      if (document.querySelector('.term-overlay')) return;
-      const node = state.nodes.find((n) => n.id === id);
-      terminalSession({
-        title: (node ? node.name : id) + ' · shell',
-        path: '/api/nodes/' + id + '/terminal',
-        query: { cols: 100, rows: 30 },
-      });
+      openNodeTerminal(id);
       break;
     case 'node-exec':
       openNodeExec(id);
@@ -1113,6 +1476,10 @@ document.addEventListener('click', async (ev) => {
       if (!window.confirm(t('nodes.delete_confirm', { name }))) return;
       try {
         await api('/api/nodes/' + id, { method: 'DELETE' });
+        state.sel = { type: 'dc', id: '' };
+        state.tab = 'nodes';
+        await loadAll();
+        writeHash();
         render();
       } catch (e) {
         toast(e.message, true);
@@ -1120,7 +1487,8 @@ document.addEventListener('click', async (ev) => {
       break;
     }
     case 'vm-connect':
-      openVMConnection(id);
+      select('vm', id);
+      setTab('connections');
       break;
     case 'vm-terminal':
       openVMSSH(id, vm ? vm.name : '');
@@ -1152,13 +1520,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('hashchange', () => {
-  const view = (location.hash || '#/overview').replace('#/', '');
-  if (NAV.indexOf(view) >= 0 && view !== state.view) {
-    state.view = view;
-    if ($('#nav')) {
-      $('#nav').innerHTML = navHTML();
-      render();
-    }
+  const route = parseHash();
+  if (route.sel.type !== state.sel.type || route.sel.id !== state.sel.id || route.tab !== state.tab) {
+    state.sel = route.sel;
+    state.tab = route.tab;
+    render();
   }
 });
 

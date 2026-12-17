@@ -25,6 +25,7 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
 | Web terminals | Host shell and VM SSH terminal, both in the browser, tunnelled through the agent |
 | Protocols | Per-VM **SSH / RDP / VNC / SPICE / RustDesk** connection URIs, client commands and `.rdp` download |
 | i18n | Chinese / English switch in the console |
+| PVE-style layout | Server tree (datacenter → node → VM), tabbed work area, docked task / cluster-log panel |
 | Host self-check | `--install` / installer scripts check IOMMU, VFIO, qemu/libvirt and kernel args; `host-prepare` fixes them |
 | Read-only MCP | Off by default; `--mcp` enables `/mcp` with a Bearer token for Claude Code and friends |
 | Audit events | Logins, node up/down, command execution and VM operations |
