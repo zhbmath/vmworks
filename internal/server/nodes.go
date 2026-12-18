@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -18,9 +19,43 @@ import (
 // nodeView 是带实时在线状态的节点视图。
 type nodeView struct {
 	*store.Node
-	Online    bool `json:"online"`
-	VMCount   int  `json:"vm_count"`
-	VMRunning int  `json:"vms_running"`
+	Online    bool     `json:"online"`
+	VMCount   int      `json:"vm_count"`
+	VMRunning int      `json:"vms_running"`
+	GPUs      []string `json:"gpus"`
+}
+
+var reGPUModel = regexp.MustCompile(`\bl20\b`)
+
+// gpuLabels 从节点上报的 PCI 设备里识别显卡型号，用于给节点打标记。
+func gpuLabels(devs []protocol.PCIDevice) []string {
+	seen := make(map[string]bool, 4)
+	out := make([]string, 0, 2)
+	for _, d := range devs {
+		switch strings.ToLower(d.Class) {
+		case "0300", "0302", "0380":
+		default:
+			continue
+		}
+		name := d.Name
+		low := strings.ToLower(name)
+		label := ""
+		switch {
+		case strings.Contains(low, "6000d"):
+			label = "RTX 6000D"
+		case reGPUModel.MatchString(low):
+			label = "L20"
+		case strings.Contains(low, "nvidia"):
+			label = "NVIDIA"
+		default:
+			label = name
+		}
+		if label != "" && !seen[label] {
+			seen[label] = true
+			out = append(out, label)
+		}
+	}
+	return out
 }
 
 func (s *Server) nodeViews(u *store.User) ([]*nodeView, error) {
@@ -54,7 +89,11 @@ func (s *Server) nodeViews(u *store.User) ([]*nodeView, error) {
 		}
 		n.Status = status
 		c := vmCount[n.ID]
-		out = append(out, &nodeView{Node: n, Online: online, VMCount: c.total, VMRunning: c.running})
+		gpus := []string{}
+		if a, err := s.st.NodeAssets(n.ID); err == nil {
+			gpus = gpuLabels(a.PCIDevices)
+		}
+		out = append(out, &nodeView{Node: n, Online: online, VMCount: c.total, VMRunning: c.running, GPUs: gpus})
 	}
 	return out, nil
 }
@@ -134,6 +173,7 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 		"ifaces":      assets.Ifaces,
 		"pci_devices": assets.PCIDevices,
 		"usb_devices": assets.USBDevices,
+		"gpus":        gpuLabels(assets.PCIDevices),
 	})
 }
 

@@ -380,7 +380,8 @@ function renderTree() {
     html += `
       <div class="tree-item node ${active ? 'active' : ''}" style="padding-left:40px" data-act="sel-node" data-id="${esc(n.id)}">
         ${ICON.node}<span class="label">${esc(n.name)}</span>
-        ${String(n.hypervisor || '').toLowerCase() === 'pve' ? `<span class="badge badge-paused" style="height:14px;padding:0 5px;font-size:9px;margin-left:4px">PVE</span>` : ''}
+        ${platformBadge(n.hypervisor, true)}
+        ${(n.gpus || []).map((g) => `<span class="badge badge-gpu" style="height:14px;padding:0 5px;font-size:9px;margin-left:4px">${esc(g)}</span>`).join('')}
         <span class="dot-state ${n.online ? 'on' : 'off'}"></span>
         <span class="tree-caret tree-caret-end ${open ? 'open' : ''}" data-act="toggle-node" data-id="${esc(n.id)}">${ICON.caret}</span>
       </div>`;
@@ -1208,6 +1209,7 @@ async function nodeView() {
     [t('nodes.disk'), `${fmtGB(n.disk_free_gb)} / ${fmtGB(n.disk_gb)}`],
     [t('nodes.agent_version'), agentCell],
     [t('nodes.platform'), platformBadge(n.hypervisor)],
+    [t('nodes.gpu'), ((data.gpus || n.gpus || []).length ? (data.gpus || n.gpus || []).map((g) => esc(g)).join(' / ') : esc(t('nodes.gpu_none')))],
     [t('nodes.listen_addr'), `<span class="mono">${esc(n.listen_addr || '—')}</span>`],
     [t('nodes.last_seen'), esc(n.last_seen ? fmtDate(n.last_seen) : '—')],
   ];
@@ -1982,13 +1984,14 @@ function nodeStatusBadge(n) {
   return `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`;
 }
 
-// platformBadge 标记节点所属虚拟化平台：PVE / libvirt / 未检测到（或采集异常）。
-function platformBadge(h) {
+// platformBadge 标记节点所属虚拟化平台：PVE / libvirt / 未检测到（或采集异常）；small 用于树上的紧凑徽标。
+function platformBadge(h, small) {
   const p = String(h || '').toLowerCase();
-  if (p === 'pve') return `<span class="badge badge-paused" title="${esc(t('nodes.platform'))}">${esc(t('platform.pve'))}</span>`;
-  if (p === 'libvirt') return `<span class="badge badge-running">${esc(t('platform.libvirt'))}</span>`;
-  if (p === 'error') return `<span class="badge badge-error">${esc(t('platform.error'))}</span>`;
-  return `<span class="badge badge-offline">${esc(t('platform.none'))}</span>`;
+  const style = small ? ' style="height:14px;padding:0 5px;font-size:9px;margin-left:4px"' : '';
+  if (p === 'pve') return `<span class="badge badge-paused"${style} title="${esc(t('nodes.platform'))}">${esc(t('platform.pve'))}</span>`;
+  if (p === 'libvirt') return `<span class="badge badge-running"${style}>${esc(t('platform.libvirt'))}</span>`;
+  if (p === 'error') return `<span class="badge badge-error"${style}>${esc(t('platform.error'))}</span>`;
+  return `<span class="badge badge-offline"${style}>${esc(t('platform.none'))}</span>`;
 }
 
 function vmStateBadge(s) {

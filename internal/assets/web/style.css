@@ -112,6 +112,7 @@ a { color: var(--accent-2); }
 .badge-running { color: #56d99a; background: rgba(62, 207, 142, .12); border-color: rgba(62, 207, 142, .28); }
 .badge-stopped { color: #98a0ac; background: rgba(152, 160, 172, .1); border-color: rgba(152, 160, 172, .22); }
 .badge-paused { color: #e6b455; background: rgba(224, 166, 60, .12); border-color: rgba(224, 166, 60, .3); }
+.badge-gpu { color: #7fb0ff; background: rgba(76, 141, 255, .13); border-color: rgba(76, 141, 255, .32); }
 .badge-error { color: #f58c8c; background: rgba(239, 95, 95, .12); border-color: rgba(239, 95, 95, .3); }
 
 /* ---------------- 登录 ---------------- */
