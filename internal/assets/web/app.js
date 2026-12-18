@@ -1250,6 +1250,62 @@ async function saveVMHardware(id) {
   }
 }
 
+// vmHostdevsOf 读取虚机最新的直通设备列表（取服务端详情，失败时回落到本地缓存）。
+async function vmHostdevsOf(id) {
+  try {
+    const data = await api('/api/vms/' + id);
+    return (data.vm && data.vm.hostdevs) || [];
+  } catch (e) {
+    const vm = state.vms.find((v) => v.id === id) || {};
+    return vm.hostdevs || [];
+  }
+}
+
+// saveVMHostdevs 用给定列表整体替换虚机的直通设备；空列表表示不再直通任何设备。
+async function saveVMHostdevs(id, list) {
+  const body = {
+    hostdevs: (list || []).map((h) => ({
+      type: h.type || 'pci',
+      address: h.address || '',
+      vendor_id: h.vendor_id || '',
+      device_id: h.device_id || '',
+    })),
+  };
+  try {
+    const r = await api('/api/vms/' + id + '/hardware', { method: 'POST', body });
+    if (r.exit_code !== 0) {
+      toast((r.output || '').trim() || 'exit ' + r.exit_code, true);
+      return;
+    }
+    toast((r.output || '').trim() || t('vms.hw_saved'));
+    setTimeout(async () => {
+      try {
+        await loadAll();
+      } catch (e) {}
+      render();
+    }, 900);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// openAddHostdev 弹出输入框，支持 PCI 地址（0000:3b:00.0）或 vendor:device（10de:2684）。
+function openAddHostdev(id) {
+  openModal({
+    title: t('vms.add_hardware'),
+    body: `
+      <div class="field">
+        <label>${esc(t('vms.hostdev_addr'))}</label>
+        <input type="text" id="hostdev-addr" placeholder="0000:3b:00.0 / 10de:2684" autocomplete="off" />
+      </div>
+      <p class="hint">${esc(t('vms.hostdev_add_hint'))}</p>`,
+    footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
+      <button class="btn btn-primary" data-act="vm-hostdev-add-ok" data-id="${esc(id)}">${esc(t('action.add'))}</button>`,
+  });
+  const el = $('#hostdev-addr');
+  if (el) el.focus();
+}
+
 async function vmView() {
   const id = state.sel.id;
   let data = null;
@@ -1312,13 +1368,25 @@ async function vmView() {
               h.driver ? `<span class="mute small">${esc(h.driver)}</span>` : '',
             ].filter(Boolean);
             const text = [h.address, h.name, vid, h.driver].filter(Boolean).join(' · ');
-            return `<div class="prop"><div class="k">${esc(t('vms.gpu'))} ${i + 1}</div><div class="v ellipsis1" title="${esc(text)}">${parts.join(' · ')}</div></div>`;
+            return `<div class="prop"><div class="k">${esc(t('vms.gpu'))} ${i + 1}</div>
+              <div class="v hw-hd"><span class="hw-hd-text" title="${esc(text)}">${parts.join(' · ')}</span>${
+                canEdit
+                  ? `<button class="btn btn-sm btn-danger" data-act="vm-hostdev-del" data-id="${esc(vm.id || id)}" data-idx="${i}">${esc(t('action.delete'))}</button>`
+                  : ''
+              }</div></div>`;
           })
           .join('')
       : `<div class="panel-body"><p class="hint">${esc(t('vms.hostdev_none'))}</p></div>`;
     return `
       <div class="pane">
-        <div class="panel"><div class="panel-head">${esc(t('tab.hardware'))}</div>
+        <div class="panel"><div class="panel-head">${esc(t('tab.hardware'))}
+          <div class="spacer"></div>
+          ${
+            canEdit
+              ? `<button class="btn btn-sm" data-act="vm-hostdev-add" data-id="${esc(vm.id || id)}">+ ${esc(t('vms.add_hardware'))}</button>`
+              : ''
+          }
+        </div>
           <div class="proplist">${rows.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
           ${disks.length ? `<div class="proplist">${diskRows}</div>` : diskRows}
           ${hostdevs.length ? `<div class="proplist" style="border-top:1px solid var(--border)">${hdRows}</div>` : hdRows}
@@ -1390,16 +1458,16 @@ async function vmView() {
                 port('vnc_port', 'conn-vnc-port', vm.vnc_port || '', '5900') +
                 user('vnc_user', 'conn-vnc-user', vm.vnc_user, '—') +
                 pass('vnc_password', 'conn-vnc-pass', vm.vnc_password))}
-            ${row('SPICE',
-              addr('spice_host', 'conn-spice-host', vm.spice_host) +
-                port('spice_port', 'conn-spice-port', vm.spice_port || '', '5930') +
-                user('spice_user', 'conn-spice-user', vm.spice_user, '—') +
-                pass('spice_password', 'conn-spice-pass', vm.spice_password))}
             ${row('RDP',
               addr('rdp_host', 'conn-rdp-host', vm.rdp_host) +
                 port('rdp_port', 'conn-rdp-port', vm.rdp_port || '', '3389') +
                 user('rdp_user', 'conn-rdp-user', vm.rdp_user, 'Administrator') +
                 pass('rdp_password', 'conn-rdp-pass', vm.rdp_password))}
+            ${row('SPICE',
+              addr('spice_host', 'conn-spice-host', vm.spice_host) +
+                port('spice_port', 'conn-spice-port', vm.spice_port || '', '5930') +
+                user('spice_user', 'conn-spice-user', vm.spice_user, '—') +
+                pass('spice_password', 'conn-spice-pass', vm.spice_password))}
             ${row('RUSTDESK',
               addr('rustdesk_host', 'conn-rd-host', vm.rustdesk_host) +
                 port('rustdesk_port', 'conn-rd-port', vm.rustdesk_port || '', '21118') +
@@ -2798,6 +2866,31 @@ document.addEventListener('click', async (ev) => {
     case 'vm-hardware-save':
       saveVMHardware(id);
       break;
+    case 'vm-hostdev-add':
+      openAddHostdev(id);
+      break;
+    case 'vm-hostdev-add-ok': {
+      const el = $('#hostdev-addr');
+      const addr = el ? el.value.trim() : '';
+      if (!addr) {
+        toast(t('vms.hostdev_addr_required'), true);
+        return;
+      }
+      const dev = /^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$/.test(addr)
+        ? { type: 'pci', address: '', vendor_id: addr.slice(0, 4), device_id: addr.slice(5) }
+        : { type: 'pci', address: addr, vendor_id: '', device_id: '' };
+      const list = await vmHostdevsOf(id);
+      closeModal();
+      await saveVMHostdevs(id, list.concat([dev]));
+      break;
+    }
+    case 'vm-hostdev-del': {
+      if (!window.confirm(t('vms.hostdev_del_confirm'))) return;
+      const idx = parseInt(target.dataset.idx, 10);
+      const list = await vmHostdevsOf(id);
+      await saveVMHostdevs(id, list.filter((_, i) => i !== idx));
+      break;
+    }
     case 'vm-save-settings':
       saveVMSettings(id);
       break;

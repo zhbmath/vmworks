@@ -278,8 +278,8 @@ type VMHardware struct {
 	DisksRemove []string  `json:"disks_remove,omitempty"`
 	// RemoveDiskFiles 摘除磁盘时同时删除底层磁盘文件。
 	RemoveDiskFiles []string `json:"remove_disk_files,omitempty"`
-	// HostDevs 是期望的直通设备完整列表；nil 表示不修改。
-	HostDevs []HostDev `json:"hostdevs,omitempty"`
+	// HostDevs 是期望的直通设备完整列表；nil（JSON null）表示不修改，空数组表示取消全部直通。
+	HostDevs []HostDev `json:"hostdevs"`
 	// NICs 是期望的网卡完整列表；nil 表示不修改。
 	NICs []NIC `json:"nics,omitempty"`
 	// Storage 是 PVE 新增磁盘使用的存储（例如 local-lvm），留空沿用现有磁盘的存储。

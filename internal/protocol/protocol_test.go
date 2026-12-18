@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -36,6 +37,24 @@ func TestDecodeBinaryShort(t *testing.T) {
 	}
 	if _, _, err := DecodeBinary([]byte{5, 'a'}); err == nil {
 		t.Fatal("长度不足应当返回错误")
+	}
+}
+
+// VMHardware 的直通列表必须能表达「清空」：空数组要原样编码，nil 才表示不修改。
+func TestVMHardwareHostDevsMarshal(t *testing.T) {
+	b, err := json.Marshal(VMHardware{HostDevs: []HostDev{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"hostdevs":[]`) {
+		t.Fatalf("空直通列表不应被省略: %s", b)
+	}
+	b, err = json.Marshal(VMHardware{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"hostdevs":null`) {
+		t.Fatalf("未设置直通时应编码为 null: %s", b)
 	}
 }
 

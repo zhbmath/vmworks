@@ -4,8 +4,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zhbmath/vmworks/internal/protocol"
 	"github.com/zhbmath/vmworks/internal/store"
 )
+
+// 清空直通设备（空列表）应能通过校验，不能被当成「没有需要修改的硬件项」。
+func TestValidateHardwareEmptyHostdevs(t *testing.T) {
+	empty := []protocol.HostDev{}
+	if err := validateHardwareReq(&vmHardwareReq{HostDevs: &empty}, true); err != nil {
+		t.Fatalf("空直通列表应通过校验: %v", err)
+	}
+}
 
 // 手工填写的连接参数应优先于 agent 上报的 IP，并反映到协议视图。
 func TestBuildProtocolsManualOverride(t *testing.T) {

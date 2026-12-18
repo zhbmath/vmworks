@@ -392,6 +392,8 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
 .prop .k { color: var(--text-mute); }
 .prop .v { color: var(--text); word-break: break-all; }
 .prop .v.ellipsis1 { word-break: normal; min-width: 0; }
+.prop .v.hw-hd { display: flex; align-items: center; gap: 8px; word-break: normal; min-width: 0; }
+.prop .v.hw-hd .hw-hd-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prop.head { background: rgba(255, 255, 255, .02); font-weight: 600; color: var(--text-dim); }
 
 .stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
