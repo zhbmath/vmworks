@@ -191,6 +191,26 @@ func TestParseAgentIP(t *testing.T) {
 	}
 }
 
+// 邻居表兜底：按 MAC 找到对应的 IPv4，忽略 IPv6 与链路本地地址。
+func TestParseNeighborIP(t *testing.T) {
+	out := `172.26.7.14 dev vmbr0 lladdr bc:24:11:aa:bb:01 REACHABLE
+fe80::1 dev vmbr0 lladdr bc:24:11:aa:bb:02 router STALE
+169.254.1.1 dev vmbr0 lladdr bc:24:11:aa:bb:03 STALE
+172.26.7.15 dev vmbr0 lladdr bc:24:11:aa:bb:04 DELAY`
+	if ip := parseNeighborIP(out, "BC:24:11:AA:BB:01"); ip != "172.26.7.14" {
+		t.Fatalf("MAC 大小写不敏感应命中，实际 %q", ip)
+	}
+	if ip := parseNeighborIP(out, "bc:24:11:aa:bb:03"); ip != "" {
+		t.Fatalf("链路本地地址应被忽略，实际 %q", ip)
+	}
+	if ip := parseNeighborIP(out, ""); ip != "" {
+		t.Fatalf("空 MAC 应返回空串，实际 %q", ip)
+	}
+	if ip := parseNeighborIP(out, "bc:24:11:aa:bb:ff"); ip != "" {
+		t.Fatalf("未命中应返回空串，实际 %q", ip)
+	}
+}
+
 // PVE 的 qm agent 返回不带 return 包装，也要能解析出系统名称。
 func TestParseOSInfoBareObject(t *testing.T) {
 	raw := `{"id":"ubuntu","name":"Ubuntu","pretty-name":"Ubuntu 22.04.3 LTS","version-id":"22.04"}`

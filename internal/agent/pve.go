@@ -93,6 +93,15 @@ func pveVMDetail(ctx context.Context, item pveVM) protocol.VM {
 		if v.IP == "" && v.QGA {
 			v.IP = pveAgentIP(ctx, item.VMID)
 		}
+		// 没装 / 没启用 qemu-guest-agent 时，用宿主机邻居表按 MAC 兜底找 IP
+		if v.IP == "" {
+			for _, nic := range v.NICs {
+				if ip := neighborIP(ctx, nic.MAC); ip != "" {
+					v.IP = ip
+					break
+				}
+			}
+		}
 	}
 	if v.VNCPort == 0 {
 		v.VNCPort = pveVNCPort(ctx, item.VMID)
@@ -870,6 +879,44 @@ func pveAgentOSInfo(ctx context.Context, vmid int) (string, string) {
 		return "", ""
 	}
 	return parseOSInfo(out)
+}
+
+// neighborIP 通过宿主机邻居表（ARP）按 MAC 反查 IPv4，用于没有 qemu-guest-agent 的虚机。
+func neighborIP(ctx context.Context, mac string) string {
+	out, err := runQuiet(ctx, "ip", "neigh", "show")
+	if err != nil {
+		return ""
+	}
+	return parseNeighborIP(out, mac)
+}
+
+// parseNeighborIP 从 `ip neigh show` 的输出里找指定 MAC 对应的 IPv4。
+func parseNeighborIP(out, mac string) string {
+	mac = strings.ToLower(strings.TrimSpace(mac))
+	if mac == "" {
+		return ""
+	}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 {
+			continue
+		}
+		ip := f[0]
+		if !strings.Contains(ip, ".") || strings.HasPrefix(ip, "127.") || strings.HasPrefix(ip, "169.254.") {
+			continue
+		}
+		lladdr := ""
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] == "lladdr" {
+				lladdr = strings.ToLower(f[i+1])
+				break
+			}
+		}
+		if lladdr == mac {
+			return ip
+		}
+	}
+	return ""
 }
 
 // pveAgentIP 通过 qm agent 读取 guest 的 IPv4 地址。

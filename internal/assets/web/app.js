@@ -736,7 +736,7 @@ function vmsTable(list) {
           <td class="mono small">${esc(v.ip || '—')}</td>
           <td class="actions" data-stop="1">
             <button class="btn btn-sm" data-act="vm-connect" data-id="${esc(v.id)}" ${v.template ? 'disabled' : ''}>${esc(t('vms.connect'))}</button>
-            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(v.id)}" ${v.ip && !v.template ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(v.id)}" ${(v.ip || v.ssh_host) && !v.template ? '' : 'disabled'} title="${esc(t('vms.terminal_hint'))}">${esc(t('vms.terminal'))}</button>
             ${
               v.template
                 ? `<button class="btn btn-sm" disabled title="${esc(t('vms.template_hint'))}">${esc(t('vms.template'))}</button>`
