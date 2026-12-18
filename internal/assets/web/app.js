@@ -1786,6 +1786,9 @@ function protocolCards(vm, protos) {
       // 未配置时若服务端给了 hint（例如 PVE 控制台的 SSH 隧道命令），直接显示该提示；
       // 卡片结构与已配置时完全一致，不新增控件。
       const val = p.enabled ? p.uri || p.command || '' : p.hint || t('conn.hint_unconfigured');
+      // 复制 / 下载配置文件两个按钮始终显示，未配置时置灰不可点（避免卡片按钮忽隐忽现）
+      const copyable = p.enabled || !!p.hint;
+      const unconfiguredTitle = p.enabled ? '' : esc(t('conn.not_configured'));
       return `<div class="proto">
         <div class="proto-head"><span class="proto-name">${esc(p.name)}</span>
           ${p.enabled ? '<span class="badge badge-online">OK</span>' : `<span class="badge badge-offline">${esc(t('conn.not_configured'))}</span>`}
@@ -1793,10 +1796,14 @@ function protocolCards(vm, protos) {
         </div>
         <div class="val">${esc(val)}</div>
         <div class="row tight">
-          ${p.enabled || p.hint ? `<button class="btn btn-sm" data-act="copy" data-copy="${esc(p.uri || p.command || p.hint || '')}">${esc(t('action.copy'))}</button>` : ''}
+          <button class="btn btn-sm" data-act="copy" data-copy="${esc(p.uri || p.command || p.hint || '')}" ${copyable ? '' : 'disabled'} title="${copyable ? '' : unconfiguredTitle}">${esc(t('action.copy'))}</button>
           ${p.name === 'ssh' && p.enabled ? `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}">${esc(t('conn.web_terminal'))}</button>` : ''}
           ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${esc(vm.id)}/remote.rdp?full=1">${esc(t('conn.rdp_fullscreen'))}</a>` : ''}
-          ${p.name === 'vnc' && p.enabled ? `<a class="btn btn-sm" href="${esc(p.link || '/api/vms/' + vm.id + '/remote.vnc')}">${esc(t('conn.vnc_file'))}</a>` : ''}
+          ${
+            p.name === 'vnc'
+              ? `<a class="btn btn-sm ${p.enabled ? '' : 'is-disabled'}" ${p.enabled ? `href="${esc(p.link || '/api/vms/' + vm.id + '/remote.vnc')}"` : 'aria-disabled="true"'} title="${unconfiguredTitle}">${esc(t('conn.vnc_file'))}</a>`
+              : ''
+          }
         </div>
         ${p.command && p.enabled ? `<div class="mute small mt8 mono ellipsis1" title="${esc(p.command)}">${esc(p.command)}</div>` : ''}
       </div>`;

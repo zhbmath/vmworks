@@ -71,6 +71,8 @@ a { color: var(--accent-2); }
 .btn:hover { background: var(--panel-3); border-color: #4a4f5a; }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
+/* 链接形态的按钮（如下载 .vnc）未配置时置灰且不可点 */
+.btn.is-disabled { opacity: .45; cursor: not-allowed; pointer-events: none; }
 
 .btn-primary {
   background: linear-gradient(180deg, #4f8fff, #3b7bf0);
