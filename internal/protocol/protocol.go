@@ -15,34 +15,36 @@ import (
 type Type string
 
 const (
-	TypeHello           Type = "hello"
-	TypeWelcome         Type = "welcome"
-	TypeHeartbeat       Type = "heartbeat"
-	TypeInventory       Type = "inventory"
-	TypeInventoryReq    Type = "inventory.req"
-	TypeExecReq         Type = "exec.req"
-	TypeExecResp        Type = "exec.resp"
-	TypeVMAction        Type = "vm.action"
-	TypeVMActionResp    Type = "vm.action.resp"
-	TypeVMHardware      Type = "vm.hardware"
-	TypeVMHardwareResp  Type = "vm.hardware.resp"
-	TypeVMCreate        Type = "vm.create"
-	TypeVMCreateResp    Type = "vm.create.resp"
-	TypeVMDelete        Type = "vm.delete"
-	TypeVMDeleteResp    Type = "vm.delete.resp"
-	TypeVMQGA           Type = "vm.qga"
-	TypeVMQGAResp       Type = "vm.qga.resp"
-	TypeHostPrepare     Type = "host.prepare"
-	TypeHostPrepareResp Type = "host.prepare.resp"
-	TypePTYOpen         Type = "pty.open"
-	TypePTYResize       Type = "pty.resize"
-	TypePTYClose        Type = "pty.close"
-	TypeTunnelOpen      Type = "tunnel.open"
-	TypeTunnelReady     Type = "tunnel.ready"
-	TypeTunnelClose     Type = "tunnel.close"
-	TypePing            Type = "ping"
-	TypePong            Type = "pong"
-	TypeError           Type = "error"
+	TypeHello             Type = "hello"
+	TypeWelcome           Type = "welcome"
+	TypeHeartbeat         Type = "heartbeat"
+	TypeInventory         Type = "inventory"
+	TypeInventoryReq      Type = "inventory.req"
+	TypeExecReq           Type = "exec.req"
+	TypeExecResp          Type = "exec.resp"
+	TypeVMAction          Type = "vm.action"
+	TypeVMActionResp      Type = "vm.action.resp"
+	TypeVMHardware        Type = "vm.hardware"
+	TypeVMHardwareResp    Type = "vm.hardware.resp"
+	TypeVMCreate          Type = "vm.create"
+	TypeVMCreateResp      Type = "vm.create.resp"
+	TypeStorageCreate     Type = "node.storage.create"
+	TypeStorageCreateResp Type = "node.storage.create.resp"
+	TypeVMDelete          Type = "vm.delete"
+	TypeVMDeleteResp      Type = "vm.delete.resp"
+	TypeVMQGA             Type = "vm.qga"
+	TypeVMQGAResp         Type = "vm.qga.resp"
+	TypeHostPrepare       Type = "host.prepare"
+	TypeHostPrepareResp   Type = "host.prepare.resp"
+	TypePTYOpen           Type = "pty.open"
+	TypePTYResize         Type = "pty.resize"
+	TypePTYClose          Type = "pty.close"
+	TypeTunnelOpen        Type = "tunnel.open"
+	TypeTunnelReady       Type = "tunnel.ready"
+	TypeTunnelClose       Type = "tunnel.close"
+	TypePing              Type = "ping"
+	TypePong              Type = "pong"
+	TypeError             Type = "error"
 )
 
 // Message 是控制消息信封。ID 用于把响应与请求、流关联起来。
@@ -315,6 +317,19 @@ type VMHardware struct {
 type VMGraphics struct {
 	Type string `json:"type"`           // vnc / spice
 	Port int    `json:"port,omitempty"` // 显式端口；留空表示自动分配
+}
+
+// StorageCreateReq 是新建节点存储池的请求（dir=目录，logical=LVM 卷组）。
+type StorageCreateReq struct {
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	Target string `json:"target"`
+}
+
+// StorageCreateResp 是新建存储池的结果。
+type StorageCreateResp struct {
+	ExitCode int    `json:"exit_code"`
+	Output   string `json:"output"`
 }
 
 // VMHardwareResp 是硬件修改结果。

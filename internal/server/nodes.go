@@ -342,6 +342,50 @@ func (s *Server) handleNodeInventory(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, map[string]bool{"ok": true})
 }
 
+// handleNodeStorage 在节点上新建存储池（libvirt: virsh pool-define-as；PVE: pvesm add dir）。
+func (s *Server) handleNodeStorage(w http.ResponseWriter, r *http.Request) {
+	node, err := s.st.GetNode(r.PathValue("id"))
+	if err != nil || !userNodeAllowed(s.currentUser(r), node.ID) {
+		writeErr(w, http.StatusNotFound, "节点不存在")
+		return
+	}
+	var req protocol.StorageCreateReq
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.Target = strings.TrimSpace(req.Target)
+	if req.Name == "" || req.Target == "" {
+		writeErr(w, http.StatusBadRequest, "存储名称与路径不能为空")
+		return
+	}
+	c, ok := s.h.Get(node.ID)
+	if !ok {
+		writeErr(w, http.StatusConflict, "节点离线，无法新建存储")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	frame, err := c.Call(ctx, protocol.TypeStorageCreate, req, 110*time.Second)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "新建存储失败: %v", err)
+		return
+	}
+	var resp protocol.StorageCreateResp
+	if err := frame.Decode(&resp); err != nil {
+		writeErr(w, http.StatusBadGateway, "解析响应失败: %v", err)
+		return
+	}
+	level := "info"
+	if resp.ExitCode != 0 {
+		level = "warn"
+	}
+	s.st.AddEvent(level, "node.storage", node.ID, "",
+		fmt.Sprintf("%s 在节点 %s 新建存储 %s（%s）", s.clientName(r), node.Name, req.Name, req.Target))
+	writeOK(w, resp)
+}
+
 // clientName 返回当前操作者名称，用于审计事件。
 func (s *Server) clientName(r *http.Request) string {
 	if u := s.currentUser(r); u != nil {

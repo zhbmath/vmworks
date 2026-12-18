@@ -132,6 +132,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/nodes/{id}/connect", s.requireAdmin(s.handleConnectNode))
 	s.mux.HandleFunc("POST /api/nodes/{id}/exec", s.requireWrite(s.handleNodeExec))
 	s.mux.HandleFunc("POST /api/nodes/{id}/inventory", s.requireWrite(s.handleNodeInventory))
+	s.mux.HandleFunc("POST /api/nodes/{id}/storage", s.requireWrite(s.handleNodeStorage))
 	s.mux.HandleFunc("POST /api/nodes/{id}/prepare", s.requireAdmin(s.handleNodePrepare))
 	s.mux.HandleFunc("GET /api/nodes/{id}/terminal", s.requireWrite(s.handleNodeTerminal))
 	s.mux.HandleFunc("POST /api/nodes/{id}/vms", s.requireWrite(s.handleCreateVM))

@@ -6,6 +6,19 @@
 > 升级提示：服务端与 agent 均默认开启自动升级（v0.4.0 起 agent、v0.5.0 起服务端）。
 > 从更早版本首次升级时，仍需手工替换一次二进制（旧版本没有自动升级逻辑）。
 
+## v0.7.38 (2026-12-18)
+
+**节点存储页支持新建存储（参考 virt-manager 创建存储池）**
+- 节点「存储」标签页标题栏新增蓝色「+ 新建存储」按钮（节点离线时禁用并提示）。
+- 弹窗字段对齐 virt-manager：名称、类型（本地目录 / LVM 卷组）、目标路径（目录型填目录，
+  LVM 填卷组名），保存后立即在节点上创建并启动存储池。
+- libvirt 节点：`virsh pool-define-as` → `pool-build` → `pool-start` → `pool-autostart`，
+  目录型会自动建好目标路径；PVE 节点：`pvesm add dir <name> --path <dir> --content images,iso,vztmpl`。
+- 服务端新增 `POST /api/nodes/{id}/storage`（写权限 + 节点授权校验，记审计事件），
+  agent 新增 `node.storage.create` 协议与 `storagePoolSteps` 命令生成（含单测）。
+
+---
+
 ## v0.7.37 (2026-12-18)
 
 **PVE 虚机也能用终端：无 IP 时按 MAC 反查，SSH 地址可直接启用按钮**

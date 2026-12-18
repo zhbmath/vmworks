@@ -772,6 +772,27 @@ function fmtCap(gb) {
   return gb + ' GB';
 }
 
+// openStorageModal 新建存储池（参考 virt-manager 的「创建存储池」：名称 / 类型 / 目标路径）。
+function openStorageModal(nodeId) {
+  openModal({
+    title: t('pool.add'),
+    body: `
+      <div class="field"><label>${esc(t('pool.name'))}</label><input type="text" id="pool-name" placeholder="pool" autocomplete="off" /></div>
+      <div class="field"><label>${esc(t('pool.type'))}</label>
+        <select id="pool-type">
+          <option value="dir">${esc(t('pool.type_dir'))}</option>
+          <option value="logical">${esc(t('pool.type_logical'))}</option>
+        </select>
+      </div>
+      <div class="field"><label>${esc(t('pool.target'))}</label><input type="text" id="pool-target" class="mono" placeholder="/var/lib/libvirt/images/pool" autocomplete="off" /></div>
+      <p class="hint">${esc(t('pool.add_hint'))}</p>`,
+    footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
+      <button class="btn btn-primary" data-act="storage-save" data-id="${esc(nodeId)}">${esc(t('action.save'))}</button>`,
+  });
+  const el = $('#pool-name');
+  if (el) el.focus();
+}
+
 // storageView 按层级展示存储：dc=全部节点汇总，node=单节点，vm=该虚机的磁盘。
 function storageView(scope, id) {
   scope = scope || 'dc';
@@ -840,6 +861,7 @@ function storageView(scope, id) {
           ${g.online ? '' : `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`}
           ${g.agent_version ? `<span class="badge badge-online">agent ${esc(g.agent_version)}</span>` : ''}
           <div class="spacer"></div>
+          ${scope === 'node' ? `<button class="btn btn-sm btn-primary" data-act="storage-add" data-id="${esc(g.node_id)}" ${g.online ? '' : `disabled title="${esc(t('pool.offline_hint'))}"`}>+ ${esc(t('pool.add'))}</button>` : ''}
           <span class="small mute">${esc(t('assets.updated'))} ${esc(g.ts ? fmtAgo(g.ts) : '—')}</span>
         </div>
         ${assetsStaleHint(g)}
@@ -3038,6 +3060,41 @@ document.addEventListener('click', async (ev) => {
         toast(t('settings.user_saved'));
         await loadUsers();
         render();
+      } catch (e) {
+        toast(e.message, true);
+      }
+      break;
+    }
+    case 'storage-add':
+      openStorageModal(id);
+      break;
+    case 'storage-save': {
+      const nameEl = $('#pool-name');
+      const typeEl = $('#pool-type');
+      const targetEl = $('#pool-target');
+      const name = nameEl ? nameEl.value.trim() : '';
+      const target = targetEl ? targetEl.value.trim() : '';
+      if (!name || !target) {
+        toast(t('pool.add_required'), true);
+        return;
+      }
+      try {
+        const r = await api('/api/nodes/' + id + '/storage', {
+          method: 'POST',
+          body: { name, type: typeEl ? typeEl.value : 'dir', target },
+        });
+        if (r.exit_code !== 0) {
+          toast((r.output || '').trim() || 'exit ' + r.exit_code, true, 8000);
+          return;
+        }
+        closeModal();
+        toast(t('pool.added'));
+        setTimeout(async () => {
+          try {
+            await loadAll();
+          } catch (e) {}
+          render();
+        }, 1200);
       } catch (e) {
         toast(e.message, true);
       }

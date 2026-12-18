@@ -415,6 +415,13 @@ func (s *session) handle(ctx context.Context, m protocol.Message) {
 			return
 		}
 		go s.runVMHardware(ctx, m.ID, req)
+	case protocol.TypeStorageCreate:
+		var req protocol.StorageCreateReq
+		if err := m.Decode(&req); err != nil {
+			s.sendErr(m.ID, "参数错误: %v", err)
+			return
+		}
+		go s.runStorageCreate(ctx, m.ID, req)
 	case protocol.TypeVMCreate:
 		var req protocol.VMCreateReq
 		if err := m.Decode(&req); err != nil {
