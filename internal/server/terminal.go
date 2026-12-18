@@ -217,7 +217,7 @@ func (s *Server) handleVMTerminal(w http.ResponseWriter, r *http.Request) {
 	if s.wsAuth(w, r) == nil {
 		return
 	}
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -406,7 +406,7 @@ func (s *Server) handleVMTunnel(w http.ResponseWriter, r *http.Request) {
 	if s.wsAuth(w, r) == nil {
 		return
 	}
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return

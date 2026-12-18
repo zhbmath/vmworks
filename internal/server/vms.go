@@ -22,7 +22,7 @@ type vmView struct {
 	NodeOnline bool   `json:"node_online"`
 }
 
-func (s *Server) vmViews(nodeID string) ([]*vmView, error) {
+func (s *Server) vmViews(nodeID string, u *store.User) ([]*vmView, error) {
 	vms, err := s.st.ListVMs(nodeID)
 	if err != nil {
 		return nil, err
@@ -37,13 +37,16 @@ func (s *Server) vmViews(nodeID string) ([]*vmView, error) {
 	}
 	out := make([]*vmView, 0, len(vms))
 	for _, v := range vms {
+		if !userNodeAllowed(u, v.NodeID) {
+			continue
+		}
 		out = append(out, &vmView{VM: v, NodeName: names[v.NodeID], NodeOnline: s.h.Online(v.NodeID)})
 	}
 	return out, nil
 }
 
 func (s *Server) handleListVM(w http.ResponseWriter, r *http.Request) {
-	views, err := s.vmViews(r.URL.Query().Get("node_id"))
+	views, err := s.vmViews(r.URL.Query().Get("node_id"), s.currentUser(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取虚机失败: %v", err)
 		return
@@ -52,7 +55,7 @@ func (s *Server) handleListVM(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetVM(w http.ResponseWriter, r *http.Request) {
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -77,8 +80,20 @@ func (s *Server) loadVM(id string) (*store.VM, *store.Node, error) {
 	return vm, node, nil
 }
 
+// loadVMScoped 读取虚机并校验当前用户是否有权访问它所在的节点。
+func (s *Server) loadVMScoped(r *http.Request, id string) (*store.VM, *store.Node, error) {
+	vm, node, err := s.loadVM(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !userNodeAllowed(s.currentUser(r), vm.NodeID) {
+		return nil, nil, store.ErrNotFound
+	}
+	return vm, node, nil
+}
+
 func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
-	vm, _, err := s.loadVM(r.PathValue("id"))
+	vm, _, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -102,7 +117,7 @@ type vmActionReq struct {
 }
 
 func (s *Server) handleVMAction(w http.ResponseWriter, r *http.Request) {
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -261,7 +276,7 @@ func hardwareSummary(req *vmHardwareReq) string {
 
 // handleVMHardware 修改虚机硬件配置（vCPU / 内存 / 磁盘 / 网卡 / 直通设备），彻底关机后开机生效。
 func (s *Server) handleVMHardware(w http.ResponseWriter, r *http.Request) {
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -383,7 +398,7 @@ type deleteVMReq struct {
 
 // handleDeleteVM 删除虚拟机；remove_disks=true 时连带删除 qcow2 磁盘文件。
 func (s *Server) handleDeleteVM(w http.ResponseWriter, r *http.Request) {
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -443,7 +458,7 @@ type vmQGAReq struct {
 
 // handleVMQGA 检查 / 安装虚拟机的 qemu-guest-agent。
 func (s *Server) handleVMQGA(w http.ResponseWriter, r *http.Request) {
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -695,7 +710,7 @@ func usrOr(s string) string {
 }
 
 func (s *Server) handleVMConnection(w http.ResponseWriter, r *http.Request) {
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -711,7 +726,7 @@ func (s *Server) handleVMConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVMRDPFile(w http.ResponseWriter, r *http.Request) {
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -763,7 +778,7 @@ func downloadName(vmName, nodeName, ext string) string {
 
 // handleVMVNCFile 下发 UltraVNC Viewer 可直接打开的 .vnc 连接文件。
 func (s *Server) handleVMVNCFile(w http.ResponseWriter, r *http.Request) {
-	vm, node, err := s.loadVM(r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return

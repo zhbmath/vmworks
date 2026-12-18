@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS users (
 	username      TEXT NOT NULL UNIQUE,
 	password_hash TEXT NOT NULL,
 	role          TEXT NOT NULL DEFAULT 'admin',
+	node_ids      TEXT NOT NULL DEFAULT '',
 	created_at    INTEGER NOT NULL
 );
 
@@ -150,7 +151,9 @@ type User struct {
 	Username     string `json:"username"`
 	PasswordHash string `json:"-"`
 	Role         string `json:"role"`
-	CreatedAt    int64  `json:"created_at"`
+	// NodeIDs 是授权访问的节点 ID（逗号分隔）；空表示全部节点。
+	NodeIDs   string `json:"node_ids"`
+	CreatedAt int64  `json:"created_at"`
 }
 
 // Node 是纳管的节点。
@@ -324,6 +327,11 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
+	// users 表：支持给普通用户配置可访问的节点范围
+	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN node_ids TEXT NOT NULL DEFAULT ''`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column name") {
+		return err
+	}
 	return nil
 }
 
@@ -355,23 +363,71 @@ func (s *Store) CountUsers() (int, error) {
 	return n, err
 }
 
-// CreateUser 创建用户。
+// CreateUser 创建用户（不限制节点）。
 func (s *Store) CreateUser(username, passwordHash, role string) (*User, error) {
+	return s.CreateUserScoped(username, passwordHash, role, "")
+}
+
+// CreateUserScoped 创建用户并指定可访问节点（nodeIDs 逗号分隔，空表示全部）。
+func (s *Store) CreateUserScoped(username, passwordHash, role, nodeIDs string) (*User, error) {
 	ts := now()
-	res, err := s.db.Exec(`INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?)`,
-		username, passwordHash, role, ts)
+	res, err := s.db.Exec(`INSERT INTO users(username,password_hash,role,node_ids,created_at) VALUES(?,?,?,?,?)`,
+		username, passwordHash, role, nodeIDs, ts)
 	if err != nil {
 		return nil, err
 	}
 	id, _ := res.LastInsertId()
-	return &User{ID: id, Username: username, PasswordHash: passwordHash, Role: role, CreatedAt: ts}, nil
+	return &User{ID: id, Username: username, PasswordHash: passwordHash, Role: role, NodeIDs: nodeIDs, CreatedAt: ts}, nil
+}
+
+// ListUsers 返回全部用户。
+func (s *Store) ListUsers() ([]*User, error) {
+	rows, err := s.db.Query(`SELECT id,username,password_hash,role,node_ids,created_at FROM users ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]*User, 0, 8)
+	for rows.Next() {
+		u := &User{}
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.NodeIDs, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// UpdateUser 更新用户的角色 / 节点范围；passwordHash 非空时同时重置密码。
+func (s *Store) UpdateUser(id int64, role, nodeIDs, passwordHash string) error {
+	if passwordHash != "" {
+		_, err := s.db.Exec(`UPDATE users SET role=?,node_ids=?,password_hash=? WHERE id=?`, role, nodeIDs, passwordHash, id)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE users SET role=?,node_ids=? WHERE id=?`, role, nodeIDs, id)
+	return err
+}
+
+// DeleteUser 删除用户并清理其会话。
+func (s *Store) DeleteUser(id int64) error {
+	if _, err := s.db.Exec(`DELETE FROM users WHERE id=?`, id); err != nil {
+		return err
+	}
+	return s.DeleteUserSessions(id)
+}
+
+// CountAdmins 返回管理员数量，用于避免删掉最后一个管理员。
+func (s *Store) CountAdmins() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role='admin'`).Scan(&n)
+	return n, err
 }
 
 // UserByUsername 按用户名查询。
 func (s *Store) UserByUsername(username string) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRow(`SELECT id,username,password_hash,role,created_at FROM users WHERE username=?`, username).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.CreatedAt)
+	err := s.db.QueryRow(`SELECT id,username,password_hash,role,node_ids,created_at FROM users WHERE username=?`, username).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.NodeIDs, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -381,8 +437,8 @@ func (s *Store) UserByUsername(username string) (*User, error) {
 // UserByID 按 ID 查询用户。
 func (s *Store) UserByID(id int64) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRow(`SELECT id,username,password_hash,role,created_at FROM users WHERE id=?`, id).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.CreatedAt)
+	err := s.db.QueryRow(`SELECT id,username,password_hash,role,node_ids,created_at FROM users WHERE id=?`, id).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.NodeIDs, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -410,10 +466,10 @@ func (s *Store) SessionUser(sid string) (*User, error) {
 		return nil, ErrNotFound
 	}
 	u := &User{}
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.created_at
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.node_ids,u.created_at
 		FROM sessions s JOIN users u ON u.id=s.user_id
 		WHERE s.id=? AND s.expires_at>?`, sid, now()).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.CreatedAt)
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.NodeIDs, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

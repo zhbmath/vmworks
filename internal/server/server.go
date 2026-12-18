@@ -112,23 +112,29 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/overview", s.requireAuth(s.handleOverview))
 	s.mux.HandleFunc("GET /api/events", s.requireAuth(s.handleEvents))
 
-	// 服务端自动升级
+	// 服务端自动升级（仅管理员）
 	s.mux.HandleFunc("GET /api/update", s.requireAuth(s.handleUpdateStatus))
-	s.mux.HandleFunc("POST /api/update/check", s.requireAuth(s.handleUpdateCheck))
-	s.mux.HandleFunc("PATCH /api/update", s.requireAuth(s.handleUpdateSettings))
+	s.mux.HandleFunc("POST /api/update/check", s.requireAdmin(s.handleUpdateCheck))
+	s.mux.HandleFunc("PATCH /api/update", s.requireAdmin(s.handleUpdateSettings))
+
+	// 用户管理（仅管理员）
+	s.mux.HandleFunc("GET /api/users", s.requireAdmin(s.handleListUsers))
+	s.mux.HandleFunc("POST /api/users", s.requireAdmin(s.handleCreateUser))
+	s.mux.HandleFunc("PATCH /api/users/{id}", s.requireAdmin(s.handleUpdateUser))
+	s.mux.HandleFunc("DELETE /api/users/{id}", s.requireAdmin(s.handleDeleteUser))
 
 	// 节点
 	s.mux.HandleFunc("GET /api/nodes", s.requireAuth(s.handleListNode))
-	s.mux.HandleFunc("POST /api/nodes", s.requireAuth(s.handleCreateNode))
+	s.mux.HandleFunc("POST /api/nodes", s.requireAdmin(s.handleCreateNode))
 	s.mux.HandleFunc("GET /api/nodes/{id}", s.requireAuth(s.handleGetNode))
-	s.mux.HandleFunc("PATCH /api/nodes/{id}", s.requireAuth(s.handleUpdateNode))
-	s.mux.HandleFunc("DELETE /api/nodes/{id}", s.requireAuth(s.handleDeleteNode))
-	s.mux.HandleFunc("POST /api/nodes/{id}/connect", s.requireAuth(s.handleConnectNode))
-	s.mux.HandleFunc("POST /api/nodes/{id}/exec", s.requireAuth(s.handleNodeExec))
-	s.mux.HandleFunc("POST /api/nodes/{id}/inventory", s.requireAuth(s.handleNodeInventory))
-	s.mux.HandleFunc("POST /api/nodes/{id}/prepare", s.requireAuth(s.handleNodePrepare))
-	s.mux.HandleFunc("GET /api/nodes/{id}/terminal", s.requireAuth(s.handleNodeTerminal))
-	s.mux.HandleFunc("POST /api/nodes/{id}/vms", s.requireAuth(s.handleCreateVM))
+	s.mux.HandleFunc("PATCH /api/nodes/{id}", s.requireAdmin(s.handleUpdateNode))
+	s.mux.HandleFunc("DELETE /api/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
+	s.mux.HandleFunc("POST /api/nodes/{id}/connect", s.requireAdmin(s.handleConnectNode))
+	s.mux.HandleFunc("POST /api/nodes/{id}/exec", s.requireWrite(s.handleNodeExec))
+	s.mux.HandleFunc("POST /api/nodes/{id}/inventory", s.requireWrite(s.handleNodeInventory))
+	s.mux.HandleFunc("POST /api/nodes/{id}/prepare", s.requireAdmin(s.handleNodePrepare))
+	s.mux.HandleFunc("GET /api/nodes/{id}/terminal", s.requireWrite(s.handleNodeTerminal))
+	s.mux.HandleFunc("POST /api/nodes/{id}/vms", s.requireWrite(s.handleCreateVM))
 
 	// 数据中心 · 网络与存储
 	s.mux.HandleFunc("GET /api/networks", s.requireAuth(s.handleNetworks))
@@ -140,11 +146,11 @@ func (s *Server) routes() {
 	// 虚拟机
 	s.mux.HandleFunc("GET /api/vms", s.requireAuth(s.handleListVM))
 	s.mux.HandleFunc("GET /api/vms/{id}", s.requireAuth(s.handleGetVM))
-	s.mux.HandleFunc("PATCH /api/vms/{id}", s.requireAuth(s.handleUpdateVM))
-	s.mux.HandleFunc("DELETE /api/vms/{id}", s.requireAuth(s.handleDeleteVM))
-	s.mux.HandleFunc("POST /api/vms/{id}/action", s.requireAuth(s.handleVMAction))
-	s.mux.HandleFunc("POST /api/vms/{id}/hardware", s.requireAuth(s.handleVMHardware))
-	s.mux.HandleFunc("POST /api/vms/{id}/qga", s.requireAuth(s.handleVMQGA))
+	s.mux.HandleFunc("PATCH /api/vms/{id}", s.requireWrite(s.handleUpdateVM))
+	s.mux.HandleFunc("DELETE /api/vms/{id}", s.requireWrite(s.handleDeleteVM))
+	s.mux.HandleFunc("POST /api/vms/{id}/action", s.requireWrite(s.handleVMAction))
+	s.mux.HandleFunc("POST /api/vms/{id}/hardware", s.requireWrite(s.handleVMHardware))
+	s.mux.HandleFunc("POST /api/vms/{id}/qga", s.requireWrite(s.handleVMQGA))
 	s.mux.HandleFunc("GET /api/vms/{id}/connection", s.requireAuth(s.handleVMConnection))
 	s.mux.HandleFunc("GET /api/vms/{id}/remote.rdp", s.requireAuth(s.handleVMRDPFile))
 	s.mux.HandleFunc("GET /api/vms/{id}/remote.vnc", s.requireAuth(s.handleVMVNCFile))
@@ -391,7 +397,15 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "读取事件失败: %v", err)
 		return
 	}
-	writeOK(w, map[string]any{"events": events})
+	// 只返回当前用户授权节点上的事件
+	u := s.currentUser(r)
+	visible := make([]*store.Event, 0, len(events))
+	for _, e := range events {
+		if e.NodeID == "" || userNodeAllowed(u, e.NodeID) {
+			visible = append(visible, e)
+		}
+	}
+	writeOK(w, map[string]any{"events": visible})
 }
 
 func (s *Server) handleAgentList(w http.ResponseWriter, _ *http.Request) {

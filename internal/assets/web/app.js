@@ -17,6 +17,7 @@ const state = {
   dockOpen: true,
   timer: null,
   inited: false,
+  users: [],
   // sort 是节点树的排序方式：name=按名称，added=按加入时间（持久化在 localStorage）
   sort: 'name',
 };
@@ -298,6 +299,7 @@ async function boot(force) {
   }
   render();
   startAutoRefresh();
+  loadUsers();
 }
 
 function parseHash() {
@@ -1468,6 +1470,8 @@ async function vmView() {
   const vm = data.vm || {};
   const node = data.node || {};
   const protos = data.protocols || [];
+  // 只读角色（viewer）不显示可编辑控件
+  const canWrite = !state.user || state.user.role !== 'viewer';
 
   if (state.tab === 'storage') return vmStorageView(vm.id || id);
   if (state.tab === 'network') return vmNetworkView(vm.id || id);
@@ -1476,7 +1480,7 @@ async function vmView() {
     const disks = vm.disks || [];
     const tpl = !!vm.template;
     const running = String(vm.state || '').toLowerCase() === 'running';
-    const canEdit = !tpl;
+    const canEdit = !tpl && canWrite;
     const online = data.node_online !== false;
     const input = (id, val, unit, w) =>
       `<input class="input input-sm mono" id="${id}" type="number" min="1" style="width:${w || 110}px" value="${esc(String(val || ''))}" ${canEdit ? '' : 'disabled'}>${
@@ -1686,12 +1690,11 @@ async function vmView() {
         <div class="panel-head">${esc(t('ui.actions'))}</div>
         <div class="panel-body">
           <div class="row tight">
-            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}" ${!tpl && (vm.ip || vm.ssh_host) ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}" ${!tpl && (vm.ip || vm.ssh_host) && canWrite ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
             <button class="btn btn-sm" data-act="tab-jump" data-tab="connections" ${tpl ? 'disabled' : ''}>${esc(t('vms.connect'))}</button>
-            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="start" ${tpl ? 'disabled' : ''}>${esc(t('vms.start'))}</button>
-            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="shutdown" ${tpl ? 'disabled' : ''}>${esc(t('vms.shutdown'))}</button>
-            <button class="btn btn-sm" data-act="tab-jump" data-tab="connections">${esc(t('conn.settings_title'))}</button>
-            <button class="btn btn-sm btn-danger" data-act="vm-delete" data-id="${esc(vm.id)}" data-name="${esc(vm.name || '')}" ${online && !tpl ? '' : 'disabled'}>${esc(t('vms.remove'))}</button>
+            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="start" ${tpl || !canWrite ? 'disabled' : ''}>${esc(t('vms.start'))}</button>
+            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="shutdown" ${tpl || !canWrite ? 'disabled' : ''}>${esc(t('vms.shutdown'))}</button>
+            <button class="btn btn-sm btn-danger" data-act="vm-delete" data-id="${esc(vm.id)}" data-name="${esc(vm.name || '')}" ${online && !tpl && canWrite ? '' : 'disabled'}>${esc(t('vms.remove'))}</button>
           </div>
         </div>
       </div>
@@ -1772,6 +1775,7 @@ function settingsView() {
         </div>
       </div>
       ${updatePanel(meta)}
+      ${usersPanel()}
       <div class="panel">
         <div class="panel-head">${esc(t('ui.actions'))}</div>
         <div class="panel-body">
@@ -1782,6 +1786,99 @@ function settingsView() {
         </div>
       </div>
     </div>`;
+}
+
+// loadUsers 读取用户列表（仅管理员有权限）。
+async function loadUsers() {
+  if (!state.user || state.user.role !== 'admin') {
+    state.users = [];
+    return;
+  }
+  try {
+    const d = await api('/api/users');
+    state.users = d.users || [];
+  } catch (e) {
+    state.users = [];
+  }
+}
+
+// usersPanel 渲染「用户管理」面板：普通用户 + 角色 + 可访问节点（仅管理员可见）。
+function usersPanel() {
+  if (!state.user || state.user.role !== 'admin') return '';
+  const roleName = (r) => t('settings.role_' + (r || 'operator'));
+  const rows = state.users
+    .map((u) => {
+      const scope = (u.node_ids || '')
+        .split(',')
+        .filter(Boolean)
+        .map((nid) => {
+          const n = state.nodes.find((x) => x.id === nid);
+          return n ? n.name : nid;
+        })
+        .join(', ');
+      return `<div class="prop"><div class="k mono">${esc(u.username)}</div>
+        <div class="v" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="badge">${esc(roleName(u.role))}</span>
+          <span class="mute small">${esc(scope || t('settings.nodes_all'))}</span>
+          <span style="margin-left:auto;display:flex;gap:6px">
+            <button class="btn btn-sm" data-act="user-edit" data-id="${u.id}">${esc(t('action.edit'))}</button>
+            ${
+              state.user.id === u.id
+                ? ''
+                : `<button class="btn btn-sm btn-danger" data-act="user-delete" data-id="${u.id}" data-name="${esc(u.username)}">${esc(t('action.delete'))}</button>`
+            }
+          </span>
+        </div></div>`;
+    })
+    .join('');
+  return `
+    <div class="panel">
+      <div class="panel-head">${esc(t('settings.users'))}
+        <div class="spacer"></div>
+        <button class="btn btn-sm btn-primary" data-act="user-add">+ ${esc(t('settings.user_add'))}</button>
+      </div>
+      <div class="proplist">${rows || `<div class="prop"><div class="k">—</div><div class="v mute small">${esc(t('settings.users_empty'))}</div></div>`}</div>
+    </div>`;
+}
+
+// openUserModal 新建 / 编辑用户：角色 + 可访问节点（不勾选表示全部节点）。
+function openUserModal(u) {
+  const isNew = !u;
+  const picked = isNew ? {} : (u.node_ids || '').split(',').reduce((m, id) => (id ? ((m[id] = true), m) : m), {});
+  const nodeOpts = state.nodes
+    .map(
+      (n) => `<label class="row tight" style="gap:6px;margin:0 12px 6px 0">
+        <input type="checkbox" class="user-node" value="${esc(n.id)}" ${picked[n.id] ? 'checked' : ''} /> ${esc(n.name)}
+      </label>`
+    )
+    .join('');
+  const roles = ['admin', 'operator', 'viewer']
+    .map(
+      (r) =>
+        `<option value="${r}" ${(isNew && r === 'operator') || (!isNew && u.role === r) ? 'selected' : ''}>${esc(t('settings.role_' + r))}</option>`
+    )
+    .join('');
+  openModal({
+    title: isNew ? t('settings.user_add') : t('settings.user_edit'),
+    body: `
+      ${
+        isNew
+          ? `<div class="field"><label>${esc(t('settings.username'))}</label><input type="text" id="user-name" autocomplete="off" /></div>`
+          : ''
+      }
+      <div class="field"><label>${esc(isNew ? t('settings.user_password') : t('settings.user_password_reset'))}</label>${passWrap(
+        `<input type="password" id="user-pass" autocomplete="new-password" placeholder="${esc(
+          isNew ? '' : t('settings.user_password_keep')
+        )}" />`
+      )}</div>
+      <div class="field"><label>${esc(t('settings.user_role'))}</label><select id="user-role">${roles}</select></div>
+      <div class="field"><label>${esc(t('settings.user_nodes'))}</label>
+        <div>${nodeOpts || `<span class="mute small">${esc(t('settings.nodes_all'))}</span>`}</div>
+        <p class="hint">${esc(t('settings.user_nodes_hint'))}</p>
+      </div>`,
+    footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
+      <button class="btn btn-primary" data-act="user-save" data-id="${isNew ? '' : u.id}">${esc(t('action.save'))}</button>`,
+  });
 }
 
 // updatePanel 渲染「版本更新」面板：当前 / 最新版本、检查周期、上次检查结果与立即检查按钮。
@@ -2857,6 +2954,56 @@ document.addEventListener('click', async (ev) => {
   const vm = state.vms.find((v) => v.id === id);
 
   switch (act) {
+    case 'user-add':
+      openUserModal(null);
+      break;
+    case 'user-edit': {
+      const u = state.users.find((x) => String(x.id) === String(id));
+      if (u) openUserModal(u);
+      break;
+    }
+    case 'user-save': {
+      const isNew = !id;
+      const nameEl = $('#user-name');
+      const passEl = $('#user-pass');
+      const roleEl = $('#user-role');
+      const nodeIDs = $$('.user-node')
+        .filter((el) => el.checked)
+        .map((el) => el.value);
+      const body = { role: roleEl ? roleEl.value : 'operator', node_ids: nodeIDs };
+      const pass = passEl ? passEl.value : '';
+      if (pass) body.password = pass;
+      if (isNew) {
+        body.username = nameEl ? nameEl.value.trim() : '';
+        if (!body.username) {
+          toast(t('settings.user_name_required'), true);
+          return;
+        }
+      }
+      try {
+        if (isNew) await api('/api/users', { method: 'POST', body });
+        else await api('/api/users/' + id, { method: 'PATCH', body });
+        closeModal();
+        toast(t('settings.user_saved'));
+        await loadUsers();
+        render();
+      } catch (e) {
+        toast(e.message, true);
+      }
+      break;
+    }
+    case 'user-delete': {
+      if (!window.confirm(t('settings.user_delete_confirm').replace('{u}', target.dataset.name || ''))) return;
+      try {
+        await api('/api/users/' + id, { method: 'DELETE' });
+        toast(t('settings.user_saved'));
+        await loadUsers();
+        render();
+      } catch (e) {
+        toast(e.message, true);
+      }
+      break;
+    }
     case 'toggle-pass': {
       const wrap = target.closest('.pass-wrap');
       const input = wrap ? wrap.querySelector('input') : null;

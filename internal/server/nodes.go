@@ -23,7 +23,7 @@ type nodeView struct {
 	VMRunning int  `json:"vms_running"`
 }
 
-func (s *Server) nodeViews() ([]*nodeView, error) {
+func (s *Server) nodeViews(u *store.User) ([]*nodeView, error) {
 	nodes, err := s.st.ListNode()
 	if err != nil {
 		return nil, err
@@ -42,6 +42,9 @@ func (s *Server) nodeViews() ([]*nodeView, error) {
 	}
 	out := make([]*nodeView, 0, len(nodes))
 	for _, n := range nodes {
+		if !userNodeAllowed(u, n.ID) {
+			continue
+		}
 		online := s.h.Online(n.ID)
 		status := n.Status
 		if online {
@@ -56,8 +59,8 @@ func (s *Server) nodeViews() ([]*nodeView, error) {
 	return out, nil
 }
 
-func (s *Server) handleListNode(w http.ResponseWriter, _ *http.Request) {
-	views, err := s.nodeViews()
+func (s *Server) handleListNode(w http.ResponseWriter, r *http.Request) {
+	views, err := s.nodeViews(s.currentUser(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取节点失败: %v", err)
 		return
@@ -102,7 +105,7 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 	node, err := s.st.GetNode(r.PathValue("id"))
-	if err != nil {
+	if err != nil || !userNodeAllowed(s.currentUser(r), node.ID) {
 		writeErr(w, http.StatusNotFound, "节点不存在")
 		return
 	}

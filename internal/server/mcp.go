@@ -89,7 +89,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			fail(-32602, "参数错误")
 			return
 		}
-		text, err := s.mcpCall(call)
+		text, err := s.mcpCall(call, s.currentUser(r))
 		if err != nil {
 			fail(-32000, err.Error())
 			return
@@ -155,7 +155,7 @@ func marshalText(v any) (string, error) {
 	return string(b), nil
 }
 
-func (s *Server) mcpCall(call toolCallParams) (string, error) {
+func (s *Server) mcpCall(call toolCallParams, u *store.User) (string, error) {
 	var args struct {
 		ID     string `json:"id"`
 		NodeID string `json:"node_id"`
@@ -166,13 +166,13 @@ func (s *Server) mcpCall(call toolCallParams) (string, error) {
 	}
 	switch call.Name {
 	case "list_nodes":
-		views, err := s.nodeViews()
+		views, err := s.nodeViews(u)
 		if err != nil {
 			return "", err
 		}
 		return marshalText(views)
 	case "list_vms":
-		views, err := s.vmViews(args.NodeID)
+		views, err := s.vmViews(args.NodeID, u)
 		if err != nil {
 			return "", err
 		}
@@ -182,6 +182,9 @@ func (s *Server) mcpCall(call toolCallParams) (string, error) {
 			return "", fmt.Errorf("缺少参数 id")
 		}
 		vm, node, err := s.loadVM(args.ID)
+		if err == nil && !userNodeAllowed(u, vm.NodeID) {
+			err = store.ErrNotFound
+		}
 		if err != nil {
 			return "", fmt.Errorf("虚拟机不存在: %s", args.ID)
 		}
