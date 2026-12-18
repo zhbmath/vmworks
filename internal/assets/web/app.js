@@ -1276,7 +1276,8 @@ async function vmView() {
               vid ? `<span class="mono small">${esc(vid)}</span>` : '',
               h.driver ? `<span class="mute small">${esc(h.driver)}</span>` : '',
             ].filter(Boolean);
-            return `<div class="prop"><div class="k">${esc(t('vms.gpu'))} ${i + 1}</div><div class="v">${parts.join(' · ')}</div></div>`;
+            const text = [h.address, h.name, vid, h.driver].filter(Boolean).join(' · ');
+            return `<div class="prop"><div class="k">${esc(t('vms.gpu'))} ${i + 1}</div><div class="v ellipsis1" title="${esc(text)}">${parts.join(' · ')}</div></div>`;
           })
           .join('')
       : `<div class="panel-body"><p class="hint">${esc(t('vms.hostdev_none'))}</p></div>`;
@@ -1284,10 +1285,8 @@ async function vmView() {
       <div class="pane">
         <div class="panel"><div class="panel-head">${esc(t('tab.hardware'))}</div>
           <div class="proplist">${rows.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
-          <div class="panel-head">${esc(t('vms.disks'))}<span class="mute small">${disks.length}</span></div>
           ${disks.length ? `<div class="proplist">${diskRows}</div>` : diskRows}
-          <div class="panel-head">${esc(t('vms.hostdevs'))}<span class="mute small">${hostdevs.length}</span></div>
-          ${hostdevs.length ? `<div class="proplist">${hdRows}</div>` : hdRows}
+          ${hostdevs.length ? `<div class="proplist" style="border-top:1px solid var(--border)">${hdRows}</div>` : hdRows}
           ${
             canEdit
               ? `<div class="panel-body">

@@ -388,6 +388,7 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
 .prop:last-child { border-bottom: 0; }
 .prop .k { color: var(--text-mute); }
 .prop .v { color: var(--text); word-break: break-all; }
+.prop .v.ellipsis1 { word-break: normal; min-width: 0; }
 .prop.head { background: rgba(255, 255, 255, .02); font-weight: 600; color: var(--text-dim); }
 
 .stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
