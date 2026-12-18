@@ -6,16 +6,18 @@ import (
 	"github.com/zhbmath/vmworks/internal/protocol"
 )
 
-// nodeAssetsView 是某个节点的网络 / 存储清单。
+// nodeAssetsView 是某个节点的网络 / 存储 / 可直通设备清单。
 type nodeAssetsView struct {
-	NodeID   string            `json:"node_id"`
-	NodeName string            `json:"node_name"`
-	Online   bool              `json:"online"`
-	AgentVer string            `json:"agent_version,omitempty"`
-	TS       int64             `json:"ts"`
-	Bridges  []protocol.Bridge `json:"bridges"`
-	Pools    []protocol.Pool   `json:"pools"`
-	Ifaces   []protocol.Iface  `json:"ifaces"`
+	NodeID     string               `json:"node_id"`
+	NodeName   string               `json:"node_name"`
+	Online     bool                 `json:"online"`
+	AgentVer   string               `json:"agent_version,omitempty"`
+	TS         int64                `json:"ts"`
+	Bridges    []protocol.Bridge    `json:"bridges"`
+	Pools      []protocol.Pool      `json:"pools"`
+	Ifaces     []protocol.Iface     `json:"ifaces"`
+	PCIDevices []protocol.PCIDevice `json:"pci_devices"`
+	USBDevices []protocol.USBDevice `json:"usb_devices"`
 }
 
 // assetsViews 汇总所有节点上报的网络与存储清单。
@@ -31,14 +33,16 @@ func (s *Server) assetsViews() ([]*nodeAssetsView, error) {
 			continue
 		}
 		out = append(out, &nodeAssetsView{
-			NodeID:   n.ID,
-			NodeName: n.Name,
-			Online:   s.h.Online(n.ID),
-			AgentVer: n.AgentVersion,
-			TS:       a.TS,
-			Bridges:  a.Bridges,
-			Pools:    a.Pools,
-			Ifaces:   a.Ifaces,
+			NodeID:     n.ID,
+			NodeName:   n.Name,
+			Online:     s.h.Online(n.ID),
+			AgentVer:   n.AgentVersion,
+			TS:         a.TS,
+			Bridges:    a.Bridges,
+			Pools:      a.Pools,
+			Ifaces:     a.Ifaces,
+			PCIDevices: a.PCIDevices,
+			USBDevices: a.USBDevices,
 		})
 	}
 	return out, nil

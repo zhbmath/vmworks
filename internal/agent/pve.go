@@ -245,11 +245,12 @@ func pveSetHardware(ctx context.Context, vmid int, req protocol.VMHardware) prot
 		args = append(args, "--"+key, fmt.Sprintf("%s:%d", storage, a.SizeGB))
 		cfg[key] = fmt.Sprintf("%s:%d", storage, a.SizeGB)
 	}
-	// 直通设备：期望列表与当前配置做差集
+	// 直通设备：PCI 走 hostpciN，USB 走 usbN
 	if req.HostDevs != nil {
+		pciDevs, usbDevs := splitHostDevs(req.HostDevs)
 		cur := pveHostDevEntries(cfg)
-		want := make(map[string]bool, len(req.HostDevs))
-		for _, h := range req.HostDevs {
+		want := make(map[string]bool, len(pciDevs))
+		for _, h := range pciDevs {
 			k := hostDevKey(h)
 			if k == "" {
 				return protocol.VMHardwareResp{ExitCode: 1, Output: "直通设备需要填写 PCI 地址或 vendor:device"}
@@ -266,7 +267,7 @@ func pveSetHardware(ctx context.Context, vmid int, req protocol.VMHardware) prot
 			args = append(args, "--delete", it.key)
 			delete(cfg, it.key)
 		}
-		for _, h := range req.HostDevs {
+		for _, h := range pciDevs {
 			k := hostDevKey(h)
 			if kept[k] {
 				continue
@@ -282,6 +283,18 @@ func pveSetHardware(ctx context.Context, vmid int, req protocol.VMHardware) prot
 			}
 			args = append(args, "--"+key, arg)
 			cfg[key] = arg
+		}
+		args = pveSyncUSBDevs(args, cfg, usbDevs)
+	}
+	// 图形接口：VNC 用标准显卡，SPICE 用 qxl
+	if req.Graphics != nil {
+		switch strings.ToLower(strings.TrimSpace(req.Graphics.Type)) {
+		case "vnc":
+			args = append(args, "--vga", "std")
+		case "spice":
+			args = append(args, "--vga", "qxl")
+		default:
+			return protocol.VMHardwareResp{ExitCode: 1, Output: "图形接口只支持 vnc / spice"}
 		}
 	}
 	// 网卡：按 MAC 对齐，带 MAC 的改网桥 / 型号，MAC 为空的追加，缺失的删除
@@ -466,6 +479,78 @@ func pveHostDevEntries(cfg map[string]string) []pveHostDevEntry {
 func pveNextHostDevKey(cfg map[string]string) string {
 	for i := 0; i < 16; i++ {
 		key := "hostpci" + strconv.Itoa(i)
+		if strings.TrimSpace(cfg[key]) == "" {
+			return key
+		}
+	}
+	return ""
+}
+
+// splitHostDevs 把直通设备拆成 PCI 与 USB 两组，PVE 侧分别用 hostpciN / usbN 表达。
+func splitHostDevs(devs []protocol.HostDev) (pci, usb []protocol.HostDev) {
+	pci = make([]protocol.HostDev, 0, len(devs))
+	usb = make([]protocol.HostDev, 0, 2)
+	for _, h := range devs {
+		if strings.EqualFold(strings.TrimSpace(h.Type), "usb") {
+			usb = append(usb, h)
+			continue
+		}
+		pci = append(pci, h)
+	}
+	return pci, usb
+}
+
+// pveSyncUSBDevs 把 usbN 与期望列表对齐（host=vendor:device），返回追加的参数。
+func pveSyncUSBDevs(args []string, cfg map[string]string, devs []protocol.HostDev) []string {
+	type entry struct{ key, val string }
+	cur := make([]entry, 0, 4)
+	for k, v := range cfg {
+		if strings.HasPrefix(k, "usb") {
+			cur = append(cur, entry{k, v})
+		}
+	}
+	want := make(map[string]bool, len(devs))
+	order := make([]string, 0, len(devs))
+	for _, h := range devs {
+		v, d := normPCIHint(h.VendorID), normPCIHint(h.DeviceID)
+		if v == "" || d == "" {
+			continue
+		}
+		id := v + ":" + d
+		if !want[id] {
+			want[id] = true
+			order = append(order, id)
+		}
+	}
+	kept := make(map[string]bool, len(cur))
+	for _, it := range cur {
+		k := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(it.val), "host="))
+		if want[k] && !kept[k] {
+			kept[k] = true
+			continue
+		}
+		args = append(args, "--delete", it.key)
+		delete(cfg, it.key)
+	}
+	for _, k := range order {
+		if kept[k] {
+			continue
+		}
+		key := pveNextUSBKey(cfg)
+		if key == "" {
+			break
+		}
+		args = append(args, "--"+key, "host="+k)
+		cfg[key] = "host=" + k
+		kept[k] = true
+	}
+	return args
+}
+
+// pveNextUSBKey 返回下一个空闲的 usbN 配置键。
+func pveNextUSBKey(cfg map[string]string) string {
+	for i := 0; i < 16; i++ {
+		key := "usb" + strconv.Itoa(i)
 		if strings.TrimSpace(cfg[key]) == "" {
 			return key
 		}

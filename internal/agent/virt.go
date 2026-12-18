@@ -414,6 +414,7 @@ var (
 	reSrcBridge   = regexp.MustCompile(`(<source\s+bridge=['"])[^'"]*(['"])`)
 	reSrcNetwork  = regexp.MustCompile(`(<source\s+network=['"])[^'"]*(['"])`)
 	reModelType   = regexp.MustCompile(`(<model\s+type=['"])[^'"]*(['"])`)
+	reGraphicsBlk = regexp.MustCompile(`(?s)<graphics\b[^>]*>.*?</graphics>|<graphics\b[^>]*/>`)
 )
 
 // patchDomainHardware 按需替换 XML 里的 vcpu / memory / 磁盘路径，并增删磁盘、网卡、直通设备。
@@ -473,7 +474,35 @@ func patchDomainHardware(xmlText string, req protocol.VMHardware) (string, error
 	if out, err = syncNICs(out, req.NICs); err != nil {
 		return "", err
 	}
+	if out, err = syncGraphics(out, req.Graphics); err != nil {
+		return "", err
+	}
 	return out, nil
+}
+
+// syncGraphics 把图形接口改成 VNC / SPICE（nil 表示不修改）。
+func syncGraphics(xmlText string, g *protocol.VMGraphics) (string, error) {
+	if g == nil {
+		return xmlText, nil
+	}
+	typ := strings.ToLower(strings.TrimSpace(g.Type))
+	if typ != "vnc" && typ != "spice" {
+		return "", fmt.Errorf("图形接口只支持 vnc / spice")
+	}
+	port := ""
+	autoport := "yes"
+	if g.Port > 0 {
+		port = fmt.Sprintf(" port='%d'", g.Port)
+		autoport = "no"
+	}
+	block := fmt.Sprintf("<graphics type='%s'%s autoport='%s' listen='127.0.0.1'>\n      <listen type='address' address='127.0.0.1'/>\n    </graphics>", typ, port, autoport)
+	if reGraphicsBlk.MatchString(xmlText) {
+		return reGraphicsBlk.ReplaceAllString(xmlText, block), nil
+	}
+	if !strings.Contains(xmlText, "</devices>") {
+		return "", fmt.Errorf("虚机 XML 中没有 <devices>，无法添加图形接口")
+	}
+	return strings.Replace(xmlText, "</devices>", "    "+block+"\n  </devices>", 1), nil
 }
 
 // removeDiskBlocks 从 XML 里摘除指定路径的磁盘（只处理 device='disk'，不动光驱）。
@@ -655,6 +684,11 @@ func hostDevXML(h protocol.HostDev) (string, error) {
 	if typ == "" {
 		typ = "pci"
 	}
+	// USB 直通不需要 vfio 驱动绑定
+	driver := "\n      <driver name='vfio'/>"
+	if typ == "usb" {
+		driver = ""
+	}
 	addr := normalizeHostDevAddr(h.Address)
 	if addr != "" && !isVendorDevice(addr) {
 		parts := strings.Split(strings.TrimPrefix(addr, "0000:"), ":")
@@ -675,7 +709,7 @@ func hostDevXML(h protocol.HostDev) (string, error) {
 		if err1 != nil || err2 != nil {
 			return "", fmt.Errorf("PCI 地址格式错误: %s", h.Address)
 		}
-		return fmt.Sprintf("<hostdev mode='subsystem' type='%s' managed='yes'>\n      <driver name='vfio'/>\n      <source>\n        <address domain='0x0000' bus='0x%02x' slot='0x%02x' function='0x%x'/>\n      </source>\n    </hostdev>", xmlAttr(typ), bus, slot, fn), nil
+		return fmt.Sprintf("<hostdev mode='subsystem' type='%s' managed='yes'>%s\n      <source>\n        <address domain='0x0000' bus='0x%02x' slot='0x%02x' function='0x%x'/>\n      </source>\n    </hostdev>", xmlAttr(typ), driver, bus, slot, fn), nil
 	}
 	v, d := normPCIHint(h.VendorID), normPCIHint(h.DeviceID)
 	if isVendorDevice(addr) {
@@ -684,7 +718,7 @@ func hostDevXML(h protocol.HostDev) (string, error) {
 	if v == "" || d == "" {
 		return "", fmt.Errorf("直通设备需要填写 PCI 地址或 vendor:device")
 	}
-	return fmt.Sprintf("<hostdev mode='subsystem' type='%s' managed='yes'>\n      <driver name='vfio'/>\n      <source>\n        <vendor id='0x%s'/>\n        <product id='0x%s'/>\n      </source>\n    </hostdev>", xmlAttr(typ), v, d), nil
+	return fmt.Sprintf("<hostdev mode='subsystem' type='%s' managed='yes'>%s\n      <source>\n        <vendor id='0x%s'/>\n        <product id='0x%s'/>\n      </source>\n    </hostdev>", xmlAttr(typ), driver, v, d), nil
 }
 
 // syncNICs 把 XML 里的网卡同步为期望列表（nil 表示不修改）：按 MAC 对齐，

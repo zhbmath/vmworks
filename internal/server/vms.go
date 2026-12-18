@@ -143,15 +143,16 @@ func (s *Server) handleVMAction(w http.ResponseWriter, r *http.Request) {
 }
 
 type vmHardwareReq struct {
-	VCPUs           int                 `json:"vcpus"`
-	MemoryMB        int64               `json:"memory_mb"`
-	Disks           []string            `json:"disks"`
-	DisksAdd        []protocol.DiskAdd  `json:"disks_add"`
-	DisksRemove     []string            `json:"disks_remove"`
-	RemoveDiskFiles []string            `json:"remove_disk_files"`
-	HostDevs        *[]protocol.HostDev `json:"hostdevs"`
-	NICs            *[]protocol.NIC     `json:"nics"`
-	Storage         string              `json:"storage"`
+	VCPUs           int                  `json:"vcpus"`
+	MemoryMB        int64                `json:"memory_mb"`
+	Disks           []string             `json:"disks"`
+	DisksAdd        []protocol.DiskAdd   `json:"disks_add"`
+	DisksRemove     []string             `json:"disks_remove"`
+	RemoveDiskFiles []string             `json:"remove_disk_files"`
+	HostDevs        *[]protocol.HostDev  `json:"hostdevs"`
+	NICs            *[]protocol.NIC      `json:"nics"`
+	Graphics        *protocol.VMGraphics `json:"graphics"`
+	Storage         string               `json:"storage"`
 }
 
 var macAddrRe = regexp.MustCompile(`^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$`)
@@ -215,6 +216,16 @@ func validateHardwareReq(req *vmHardwareReq, isPVE bool) error {
 			}
 		}
 	}
+	if g := req.Graphics; g != nil {
+		switch strings.ToLower(strings.TrimSpace(g.Type)) {
+		case "vnc", "spice":
+		default:
+			return fmt.Errorf("图形接口只支持 vnc / spice")
+		}
+		if g.Port < 0 || g.Port > 65535 {
+			return fmt.Errorf("图形接口端口不合法: %d", g.Port)
+		}
+	}
 	return nil
 }
 
@@ -239,6 +250,9 @@ func hardwareSummary(req *vmHardwareReq) string {
 	if req.NICs != nil {
 		parts = append(parts, fmt.Sprintf("网卡 %d", len(*req.NICs)))
 	}
+	if req.Graphics != nil {
+		parts = append(parts, "图形接口 "+strings.ToLower(req.Graphics.Type))
+	}
 	if len(parts) == 0 {
 		return "硬件配置"
 	}
@@ -262,7 +276,7 @@ func (s *Server) handleVMHardware(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.VCPUs == 0 && req.MemoryMB == 0 && len(req.Disks) == 0 && len(req.DisksAdd) == 0 &&
-		len(req.DisksRemove) == 0 && req.HostDevs == nil && req.NICs == nil {
+		len(req.DisksRemove) == 0 && req.HostDevs == nil && req.NICs == nil && req.Graphics == nil {
 		writeErr(w, http.StatusBadRequest, "没有需要修改的硬件项")
 		return
 	}
@@ -290,6 +304,9 @@ func (s *Server) handleVMHardware(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.NICs != nil {
 		hw.NICs = *req.NICs
+	}
+	if req.Graphics != nil {
+		hw.Graphics = req.Graphics
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 150*time.Second)
 	defer cancel()

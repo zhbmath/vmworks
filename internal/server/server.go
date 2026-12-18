@@ -449,7 +449,7 @@ func (s *Server) agentControl(c *hub.Conn, f hub.Frame) {
 		if err := s.st.UpsertVMs(c.NodeID, inv.VMs); err != nil {
 			s.log.Printf("保存节点 %s 的虚机清单失败: %v", c.NodeID, err)
 		}
-		if err := s.st.SetNodeAssets(c.NodeID, inv.Bridges, inv.Pools, inv.Ifaces); err != nil {
+		if err := s.st.SetNodeAssets(c.NodeID, inv.Bridges, inv.Pools, inv.Ifaces, inv.PCIDevices, inv.USBDevices); err != nil {
 			s.log.Printf("保存节点 %s 的网络 / 存储清单失败: %v", c.NodeID, err)
 		}
 		if inv.Error != "" {

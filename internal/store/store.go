@@ -110,11 +110,13 @@ CREATE TABLE IF NOT EXISTS vms (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vms_node_name ON vms(node_id, name);
 
 CREATE TABLE IF NOT EXISTS node_assets (
-	node_id  TEXT PRIMARY KEY,
-	ts       INTEGER NOT NULL,
-	bridges  TEXT NOT NULL DEFAULT '[]',
-	pools    TEXT NOT NULL DEFAULT '[]',
-	ifaces   TEXT NOT NULL DEFAULT '[]'
+	node_id     TEXT PRIMARY KEY,
+	ts          INTEGER NOT NULL,
+	bridges     TEXT NOT NULL DEFAULT '[]',
+	pools       TEXT NOT NULL DEFAULT '[]',
+	ifaces      TEXT NOT NULL DEFAULT '[]',
+	pci_devices TEXT NOT NULL DEFAULT '[]',
+	usb_devices TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -305,6 +307,8 @@ func migrate(db *sql.DB) error {
 	// node_assets 是 v0.3.1 之后新增的表，老库需要补列
 	assetCols := []struct{ name, typ string }{
 		{"ifaces", "TEXT NOT NULL DEFAULT '[]'"},
+		{"pci_devices", "TEXT NOT NULL DEFAULT '[]'"},
+		{"usb_devices", "TEXT NOT NULL DEFAULT '[]'"},
 	}
 	for _, c := range assetCols {
 		if _, err := db.Exec(`ALTER TABLE node_assets ADD COLUMN ` + c.name + ` ` + c.typ); err != nil &&
@@ -814,17 +818,19 @@ func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
 
 /* ---------------- 节点资产（网桥 / 存储） ---------------- */
 
-// NodeAssets 是节点上报的网桥与存储清单。
+// NodeAssets 是节点上报的网桥、存储与可直通设备清单。
 type NodeAssets struct {
-	NodeID  string            `json:"node_id"`
-	TS      int64             `json:"ts"`
-	Bridges []protocol.Bridge `json:"bridges"`
-	Pools   []protocol.Pool   `json:"pools"`
-	Ifaces  []protocol.Iface  `json:"ifaces"`
+	NodeID     string               `json:"node_id"`
+	TS         int64                `json:"ts"`
+	Bridges    []protocol.Bridge    `json:"bridges"`
+	Pools      []protocol.Pool      `json:"pools"`
+	Ifaces     []protocol.Iface     `json:"ifaces"`
+	PCIDevices []protocol.PCIDevice `json:"pci_devices"`
+	USBDevices []protocol.USBDevice `json:"usb_devices"`
 }
 
-// SetNodeAssets 保存节点上报的网桥与存储清单。
-func (s *Store) SetNodeAssets(nodeID string, bridges []protocol.Bridge, pools []protocol.Pool, ifaces []protocol.Iface) error {
+// SetNodeAssets 保存节点上报的网桥、存储与可直通设备清单。
+func (s *Store) SetNodeAssets(nodeID string, bridges []protocol.Bridge, pools []protocol.Pool, ifaces []protocol.Iface, pciDevs []protocol.PCIDevice, usbDevs []protocol.USBDevice) error {
 	if bridges == nil {
 		bridges = []protocol.Bridge{}
 	}
@@ -833,6 +839,12 @@ func (s *Store) SetNodeAssets(nodeID string, bridges []protocol.Bridge, pools []
 	}
 	if ifaces == nil {
 		ifaces = []protocol.Iface{}
+	}
+	if pciDevs == nil {
+		pciDevs = []protocol.PCIDevice{}
+	}
+	if usbDevs == nil {
+		usbDevs = []protocol.USBDevice{}
 	}
 	bj, err := json.Marshal(bridges)
 	if err != nil {
@@ -846,19 +858,31 @@ func (s *Store) SetNodeAssets(nodeID string, bridges []protocol.Bridge, pools []
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO node_assets(node_id,ts,bridges,pools,ifaces) VALUES(?,?,?,?,?)
+	pcj, err := json.Marshal(pciDevs)
+	if err != nil {
+		return err
+	}
+	usj, err := json.Marshal(usbDevs)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO node_assets(node_id,ts,bridges,pools,ifaces,pci_devices,usb_devices) VALUES(?,?,?,?,?,?,?)
 		ON CONFLICT(node_id) DO UPDATE SET ts=excluded.ts,bridges=excluded.bridges,
-			pools=excluded.pools,ifaces=excluded.ifaces`,
-		nodeID, now(), string(bj), string(pj), string(ij))
+			pools=excluded.pools,ifaces=excluded.ifaces,
+			pci_devices=excluded.pci_devices,usb_devices=excluded.usb_devices`,
+		nodeID, now(), string(bj), string(pj), string(ij), string(pcj), string(usj))
 	return err
 }
 
-// NodeAssets 返回节点最近上报的网桥与存储清单。
+// NodeAssets 返回节点最近上报的网桥、存储与可直通设备清单。
 func (s *Store) NodeAssets(nodeID string) (*NodeAssets, error) {
-	a := &NodeAssets{NodeID: nodeID, Bridges: []protocol.Bridge{}, Pools: []protocol.Pool{}, Ifaces: []protocol.Iface{}}
-	var bridges, pools, ifaces string
-	err := s.db.QueryRow(`SELECT ts,bridges,pools,ifaces FROM node_assets WHERE node_id=?`, nodeID).
-		Scan(&a.TS, &bridges, &pools, &ifaces)
+	a := &NodeAssets{
+		NodeID: nodeID, Bridges: []protocol.Bridge{}, Pools: []protocol.Pool{}, Ifaces: []protocol.Iface{},
+		PCIDevices: []protocol.PCIDevice{}, USBDevices: []protocol.USBDevice{},
+	}
+	var bridges, pools, ifaces, pciDevs, usbDevs string
+	err := s.db.QueryRow(`SELECT ts,bridges,pools,ifaces,pci_devices,usb_devices FROM node_assets WHERE node_id=?`, nodeID).
+		Scan(&a.TS, &bridges, &pools, &ifaces, &pciDevs, &usbDevs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, nil
 	}
@@ -868,6 +892,8 @@ func (s *Store) NodeAssets(nodeID string) (*NodeAssets, error) {
 	_ = json.Unmarshal([]byte(bridges), &a.Bridges)
 	_ = json.Unmarshal([]byte(pools), &a.Pools)
 	_ = json.Unmarshal([]byte(ifaces), &a.Ifaces)
+	_ = json.Unmarshal([]byte(pciDevs), &a.PCIDevices)
+	_ = json.Unmarshal([]byte(usbDevs), &a.USBDevices)
 	if a.Bridges == nil {
 		a.Bridges = []protocol.Bridge{}
 	}
@@ -876,6 +902,12 @@ func (s *Store) NodeAssets(nodeID string) (*NodeAssets, error) {
 	}
 	if a.Ifaces == nil {
 		a.Ifaces = []protocol.Iface{}
+	}
+	if a.PCIDevices == nil {
+		a.PCIDevices = []protocol.PCIDevice{}
+	}
+	if a.USBDevices == nil {
+		a.USBDevices = []protocol.USBDevice{}
 	}
 	return a, nil
 }

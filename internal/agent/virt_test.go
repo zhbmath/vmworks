@@ -349,3 +349,34 @@ func TestPatchDomainHardwareNICs(t *testing.T) {
 		t.Error("新增网卡未写入 XML")
 	}
 }
+
+// 图形接口应能从 VNC 切到 SPICE，并保留 listen 配置。
+func TestPatchDomainHardwareGraphics(t *testing.T) {
+	xmlText := `<domain><devices><graphics type='vnc' port='-1' autoport='yes'><listen type='address' address='127.0.0.1'/></graphics></devices></domain>`
+	out, err := patchDomainHardware(xmlText, protocol.VMHardware{Graphics: &protocol.VMGraphics{Type: "spice"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "type='spice'") || strings.Contains(out, "type='vnc'") {
+		t.Fatalf("图形接口未切换为 spice:\n%s", out)
+	}
+	// 指定端口时应写死端口并关闭自动分配
+	out, err = patchDomainHardware(xmlText, protocol.VMHardware{Graphics: &protocol.VMGraphics{Type: "vnc", Port: 5905}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "port='5905'") || !strings.Contains(out, "autoport='no'") {
+		t.Fatalf("图形接口端口未写入:\n%s", out)
+	}
+}
+
+// 没有 graphics 节点时应插入一条，而不是报错。
+func TestSyncGraphicsInsert(t *testing.T) {
+	out, err := syncGraphics(`<domain><devices><disk device='disk'/></devices></domain>`, &protocol.VMGraphics{Type: "vnc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "<graphics type='vnc'") {
+		t.Fatalf("未插入图形接口:\n%s", out)
+	}
+}

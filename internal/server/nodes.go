@@ -116,16 +116,21 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 	}
 	assets, aerr := s.st.NodeAssets(node.ID)
 	if aerr != nil || assets == nil {
-		assets = &store.NodeAssets{Bridges: []protocol.Bridge{}, Pools: []protocol.Pool{}, Ifaces: []protocol.Iface{}}
+		assets = &store.NodeAssets{
+			Bridges: []protocol.Bridge{}, Pools: []protocol.Pool{}, Ifaces: []protocol.Iface{},
+			PCIDevices: []protocol.PCIDevice{}, USBDevices: []protocol.USBDevice{},
+		}
 	}
 	writeOK(w, map[string]any{
-		"node":    node,
-		"online":  s.h.Online(node.ID),
-		"vms":     vms,
-		"events":  filtered,
-		"bridges": assets.Bridges,
-		"pools":   assets.Pools,
-		"ifaces":  assets.Ifaces,
+		"node":        node,
+		"online":      s.h.Online(node.ID),
+		"vms":         vms,
+		"events":      filtered,
+		"bridges":     assets.Bridges,
+		"pools":       assets.Pools,
+		"ifaces":      assets.Ifaces,
+		"pci_devices": assets.PCIDevices,
+		"usb_devices": assets.USBDevices,
 	})
 }
 

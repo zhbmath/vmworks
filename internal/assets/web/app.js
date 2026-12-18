@@ -1289,21 +1289,147 @@ async function saveVMHostdevs(id, list) {
   }
 }
 
-// openAddHostdev 弹出输入框，支持 PCI 地址（0000:3b:00.0）或 vendor:device（10de:2684）。
-function openAddHostdev(id) {
+// saveVMGraphics 切换虚机图形接口类型（VNC / SPICE），关机后保存，重新开机生效。
+async function saveVMGraphics(id, type) {
+  try {
+    const r = await api('/api/vms/' + id + '/hardware', { method: 'POST', body: { graphics: { type } } });
+    if (r.exit_code !== 0) {
+      toast((r.output || '').trim() || 'exit ' + r.exit_code, true);
+      return;
+    }
+    toast((r.output || '').trim() || t('vms.hw_saved'));
+    setTimeout(async () => {
+      try {
+        await loadAll();
+      } catch (e) {}
+      render();
+    }, 900);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// hwUsedHostdevs 汇总全部虚机已占用的直通设备（PCI 地址或 vendor:device），用于过滤可用列表。
+function hwUsedHostdevs() {
+  const used = new Set();
+  state.vms.forEach((v) => {
+    (v.hostdevs || []).forEach((h) => {
+      if (h.address) used.add(String(h.address).toLowerCase());
+      if (h.vendor_id && h.device_id) used.add((h.vendor_id + ':' + h.device_id).toLowerCase());
+    });
+  });
+  return used;
+}
+
+// hwSortDevices 把显示类设备（显卡）排在前面，其余按 PCI 地址排序。
+function hwSortDevices(list) {
+  const display = new Set(['0300', '0301', '0302', '0380']);
+  return list.slice().sort((a, b) => {
+    const da = display.has(String(a.class || '').toLowerCase()) ? 0 : 1;
+    const db = display.has(String(b.class || '').toLowerCase()) ? 0 : 1;
+    return da - db || String(a.address || '').localeCompare(String(b.address || ''));
+  });
+}
+
+// openAddHardware 打开「添加硬件」弹窗：直通设备（PCI / 显卡）、USB 设备、图形接口。
+function openAddHardware(id) {
+  const vm = state.vms.find((v) => v.id === id) || {};
+  const assets = nodeAssets(vm.node_id);
+  const used = hwUsedHostdevs();
+  const pciList = hwSortDevices(assets.pci).filter((d) => d.address && !used.has(String(d.address).toLowerCase()));
+  const usbList = (assets.usb || []).filter(
+    (d) => d.vendor_id && d.device_id && !used.has(((d.vendor_id || '') + ':' + (d.device_id || '')).toLowerCase())
+  );
+  const pciOpts = pciList
+    .map((d) => {
+      const vid = [d.vendor_id, d.device_id].filter(Boolean).join(':');
+      const label = [d.address, d.name || d.class_name || '', vid].filter(Boolean).join(' · ');
+      return `<option value="${esc(d.address)}">${esc(label)}</option>`;
+    })
+    .join('');
+  const usbOpts = usbList
+    .map((d) => {
+      const vid = d.vendor_id + ':' + d.device_id;
+      return `<option value="${esc(vid)}">${esc([vid, d.name || ''].filter(Boolean).join(' · '))}</option>`;
+    })
+    .join('');
   openModal({
     title: t('vms.add_hardware'),
     body: `
       <div class="field">
-        <label>${esc(t('vms.hostdev_addr'))}</label>
-        <input type="text" id="hostdev-addr" placeholder="0000:3b:00.0 / 10de:2684" autocomplete="off" />
+        <label>${esc(t('vms.hw_kind'))}</label>
+        <select id="hw-kind">
+          <option value="pci">${esc(t('vms.hw_kind_pci'))}</option>
+          <option value="usb">${esc(t('vms.hw_kind_usb'))}</option>
+          <option value="graphics">${esc(t('vms.hw_kind_graphics'))}</option>
+        </select>
       </div>
-      <p class="hint">${esc(t('vms.hostdev_add_hint'))}</p>`,
+      <div class="field" id="hw-kind-pci">
+        <label>${esc(t('vms.hw_pci_dev'))}</label>
+        ${pciOpts ? `<select id="hw-pci-dev">${pciOpts}</select>` : `<p class="hint">${esc(t('vms.hw_pci_empty'))}</p>`}
+        <input type="text" id="hw-hostdev-addr" placeholder="${esc(t('vms.hw_pci_manual'))}" autocomplete="off" />
+        <p class="hint">${esc(t('vms.hw_pci_hint'))}</p>
+      </div>
+      <div class="field hidden" id="hw-kind-usb">
+        <label>${esc(t('vms.hw_usb_dev'))}</label>
+        ${usbOpts ? `<select id="hw-usb-dev">${usbOpts}</select>` : `<p class="hint">${esc(t('vms.hw_usb_empty'))}</p>`}
+      </div>
+      <div class="field hidden" id="hw-kind-graphics">
+        <label>${esc(t('vms.hw_graphics_type'))}</label>
+        <select id="hw-graphics-type">
+          <option value="vnc">VNC</option>
+          <option value="spice">SPICE</option>
+        </select>
+      </div>`,
     footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
-      <button class="btn btn-primary" data-act="vm-hostdev-add-ok" data-id="${esc(id)}">${esc(t('action.add'))}</button>`,
+      <button class="btn btn-primary" data-act="vm-hw-add-ok" data-id="${esc(id)}">${esc(t('action.add'))}</button>`,
   });
-  const el = $('#hostdev-addr');
-  if (el) el.focus();
+  const kind = $('#hw-kind');
+  if (kind) {
+    kind.addEventListener('change', () => {
+      ['pci', 'usb', 'graphics'].forEach((k) => {
+        const el = $('#hw-kind-' + k);
+        if (el) el.classList.toggle('hidden', k !== kind.value);
+      });
+    });
+  }
+}
+
+// submitAddHardware 按弹窗里选中的类型提交：直通设备 / USB 直通 / 图形接口。
+async function submitAddHardware(id) {
+  const kindEl = $('#hw-kind');
+  const kind = kindEl ? kindEl.value : 'pci';
+  if (kind === 'graphics') {
+    const typeEl = $('#hw-graphics-type');
+    const type = typeEl ? typeEl.value : 'vnc';
+    closeModal();
+    await saveVMGraphics(id, type);
+    return;
+  }
+  if (kind === 'usb') {
+    const sel = $('#hw-usb-dev');
+    const val = sel ? sel.value : '';
+    if (!val) {
+      toast(t('vms.hw_usb_empty'), true);
+      return;
+    }
+    const parts = val.split(':');
+    const list = await vmHostdevsOf(id);
+    closeModal();
+    await saveVMHostdevs(id, list.concat([{ type: 'usb', address: '', vendor_id: parts[0], device_id: parts[1] }]));
+    return;
+  }
+  const addrEl = $('#hw-hostdev-addr');
+  const typed = addrEl ? addrEl.value.trim() : '';
+  const sel = $('#hw-pci-dev');
+  const addr = typed || (sel ? sel.value : '');
+  if (!addr) {
+    toast(t('vms.hostdev_addr_required'), true);
+    return;
+  }
+  const list = await vmHostdevsOf(id);
+  closeModal();
+  await saveVMHostdevs(id, list.concat([{ type: 'pci', address: addr, vendor_id: '', device_id: '' }]));
 }
 
 async function vmView() {
@@ -1383,7 +1509,7 @@ async function vmView() {
           <div class="spacer"></div>
           ${
             canEdit
-              ? `<button class="btn btn-sm" data-act="vm-hostdev-add" data-id="${esc(vm.id || id)}">+ ${esc(t('vms.add_hardware'))}</button>`
+              ? `<button class="btn btn-sm btn-primary" data-act="vm-hostdev-add" data-id="${esc(vm.id || id)}">+ ${esc(t('vms.add_hardware'))}</button>`
               : ''
           }
         </div>
@@ -1897,7 +2023,12 @@ async function createNode() {
 
 function nodeAssets(nodeId) {
   const a = state.assets.find((x) => x.node_id === nodeId) || {};
-  return { pools: a.pools || [], bridges: a.bridges || [] };
+  return {
+    pools: a.pools || [],
+    bridges: a.bridges || [],
+    pci: a.pci_devices || [],
+    usb: a.usb_devices || [],
+  };
 }
 
 // openCreateVM 打开创建虚拟机弹窗。
@@ -2867,23 +2998,11 @@ document.addEventListener('click', async (ev) => {
       saveVMHardware(id);
       break;
     case 'vm-hostdev-add':
-      openAddHostdev(id);
+      openAddHardware(id);
       break;
-    case 'vm-hostdev-add-ok': {
-      const el = $('#hostdev-addr');
-      const addr = el ? el.value.trim() : '';
-      if (!addr) {
-        toast(t('vms.hostdev_addr_required'), true);
-        return;
-      }
-      const dev = /^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$/.test(addr)
-        ? { type: 'pci', address: '', vendor_id: addr.slice(0, 4), device_id: addr.slice(5) }
-        : { type: 'pci', address: addr, vendor_id: '', device_id: '' };
-      const list = await vmHostdevsOf(id);
-      closeModal();
-      await saveVMHostdevs(id, list.concat([dev]));
+    case 'vm-hw-add-ok':
+      submitAddHardware(id);
       break;
-    }
     case 'vm-hostdev-del': {
       if (!window.confirm(t('vms.hostdev_del_confirm'))) return;
       const idx = parseInt(target.dataset.idx, 10);

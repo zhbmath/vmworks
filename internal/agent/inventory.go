@@ -103,6 +103,9 @@ func collectInventory(ctx context.Context, platform, version string) protocol.In
 	if len(inv.Pools) == 0 {
 		inv.Pools = append(stdPools(ctx), collectPools(ctx)...)
 	}
+	// 可直通设备：PCI（显卡等）与 USB，供前端「添加硬件」挑选
+	inv.PCIDevices = collectPCIDevices(ctx)
+	inv.USBDevices = collectUSBDevices(ctx)
 	return inv
 }
 

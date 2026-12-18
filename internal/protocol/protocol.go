@@ -146,6 +146,26 @@ type HostDev struct {
 	Driver   string `json:"driver,omitempty"`    // 使用的驱动，例如 vfio-pci
 }
 
+// PCIDevice 是宿主机上的一块 PCI 设备，供「添加硬件」时挑选直通。
+type PCIDevice struct {
+	Address   string `json:"address"`              // 0000:3b:00.0
+	Class     string `json:"class,omitempty"`      // class code，例如 0300（VGA）/ 0302（3D）
+	ClassName string `json:"class_name,omitempty"` // 类别名，例如 VGA compatible controller
+	VendorID  string `json:"vendor_id,omitempty"`  // 厂商 ID，例如 10de
+	DeviceID  string `json:"device_id,omitempty"`  // 设备 ID，例如 2684
+	Name      string `json:"name,omitempty"`       // 设备名
+	Driver    string `json:"driver,omitempty"`     // 当前绑定驱动，例如 vfio-pci / nvidia
+}
+
+// USBDevice 是宿主机上的一个 USB 设备，供「添加硬件」时挑选直通。
+type USBDevice struct {
+	VendorID string `json:"vendor_id"` // 046d
+	DeviceID string `json:"device_id"` // c52b
+	Name     string `json:"name,omitempty"`
+	Bus      string `json:"bus,omitempty"`
+	Device   string `json:"device,omitempty"`
+}
+
 // NIC 是虚机的一块网卡（前端硬件页的网卡条目）。
 type NIC struct {
 	Model  string `json:"model,omitempty"`  // virtio / e1000 / rtl8139 / vmxnet3
@@ -219,7 +239,10 @@ type Inventory struct {
 	Bridges    []Bridge `json:"bridges,omitempty"`
 	Pools      []Pool   `json:"pools,omitempty"`
 	Ifaces     []Iface  `json:"ifaces,omitempty"`
-	Error      string   `json:"error,omitempty"`
+	// PCIDevices / USBDevices 是宿主机上可用于直通的设备清单。
+	PCIDevices []PCIDevice `json:"pci_devices,omitempty"`
+	USBDevices []USBDevice `json:"usb_devices,omitempty"`
+	Error      string      `json:"error,omitempty"`
 }
 
 // Heartbeat 是周期性心跳。
@@ -282,8 +305,16 @@ type VMHardware struct {
 	HostDevs []HostDev `json:"hostdevs"`
 	// NICs 是期望的网卡完整列表；nil 表示不修改。
 	NICs []NIC `json:"nics,omitempty"`
+	// Graphics 是期望的图形接口（显示协议）；nil 表示不修改。
+	Graphics *VMGraphics `json:"graphics,omitempty"`
 	// Storage 是 PVE 新增磁盘使用的存储（例如 local-lvm），留空沿用现有磁盘的存储。
 	Storage string `json:"storage,omitempty"`
+}
+
+// VMGraphics 描述虚机的图形接口类型（VNC / SPICE）。
+type VMGraphics struct {
+	Type string `json:"type"`           // vnc / spice
+	Port int    `json:"port,omitempty"` // 显式端口；留空表示自动分配
 }
 
 // VMHardwareResp 是硬件修改结果。
