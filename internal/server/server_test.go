@@ -368,6 +368,103 @@ func TestExportVMConnections(t *testing.T) {
 	}
 }
 
+// PVE 虚机的控制台走 Unix Socket：未填地址时连接页给 SSH 隧道命令、不回落虚机 IP，
+// .vnc 下载直接报错；手工填隧道地址（127.0.0.1:5999）后协议卡片与 .vnc 内容都用该地址。
+func TestPVESocketConsoleVNC(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+
+	var created struct {
+		Node store.Node `json:"node"`
+	}
+	if code := e.do(t, "POST", "/api/nodes", map[string]string{"name": "pve-node"}, &created); code != http.StatusOK {
+		t.Fatalf("创建节点失败: %d", code)
+	}
+	if err := e.st.UpdateNodeHost(created.Node.ID, protocol.HostInfo{Hostname: "pve1", Platform: "pve"}, "pve"); err != nil {
+		t.Fatalf("写入节点平台失败: %v", err)
+	}
+	if err := e.st.UpdateNodeAddress(created.Node.ID, "10.0.0.2"); err != nil {
+		t.Fatalf("写入节点地址失败: %v", err)
+	}
+	if err := e.st.UpsertVMs(created.Node.ID, []protocol.VM{{
+		Name: "pve-100", ExtID: "100", State: "running", IP: "192.168.1.100",
+	}}); err != nil {
+		t.Fatalf("写入虚机失败: %v", err)
+	}
+	vms, err := e.st.ListVMs(created.Node.ID)
+	if err != nil || len(vms) != 1 {
+		t.Fatalf("读取虚机失败: %v (%d 台)", err, len(vms))
+	}
+	vmID := vms[0].ID
+
+	type vncProto struct {
+		Name    string `json:"name"`
+		Host    string `json:"host"`
+		Port    int    `json:"port"`
+		URI     string `json:"uri"`
+		Hint    string `json:"hint"`
+		Enabled bool   `json:"enabled"`
+	}
+	getVNC := func(path string) vncProto {
+		var conn struct {
+			Protocols []vncProto `json:"protocols"`
+		}
+		if code := e.do(t, "GET", path, nil, &conn); code != http.StatusOK {
+			t.Fatalf("读取连接方式失败: %d", code)
+		}
+		for _, p := range conn.Protocols {
+			if p.Name == "vnc" {
+				return p
+			}
+		}
+		t.Fatal("响应里没有 VNC 协议")
+		return vncProto{}
+	}
+
+	v := getVNC("/api/vms/" + vmID)
+	if v.Enabled || v.Host != "" {
+		t.Fatalf("PVE 未配置时不应启用，也不能回落虚机 IP: %+v", v)
+	}
+	wantCmd := "ssh -L 5999:/var/run/qemu-server/100.vnc root@10.0.0.2"
+	if v.Hint != wantCmd {
+		t.Fatalf("隧道命令不正确: got %q, want %q", v.Hint, wantCmd)
+	}
+
+	resp, err := e.client.Get(e.ts.URL + "/api/vms/" + vmID + "/remote.vnc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("未填隧道地址时下载 .vnc 应返回 400，实际 %d", resp.StatusCode)
+	}
+
+	port := 5999
+	host := "127.0.0.1"
+	if code := e.do(t, "PATCH", "/api/vms/"+vmID, store.VMConnPatch{VNCHost: &host, VNCPort: &port}, nil); code != http.StatusOK {
+		t.Fatalf("保存连接参数失败: %d", code)
+	}
+	if v := getVNC("/api/vms/" + vmID); !v.Enabled || v.URI != "vnc://127.0.0.1:5999" || v.Hint != "" {
+		t.Fatalf("手工隧道地址未生效: %+v", v)
+	}
+
+	resp, err = e.client.Get(e.ts.URL + "/api/vms/" + vmID + "/remote.vnc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf(".vnc 下载失败，状态码 %d", resp.StatusCode)
+	}
+	for _, want := range []string{"host=127.0.0.1", "port=5999"} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf(".vnc 内容应使用手工地址，缺少 %q\n%s", want, body)
+		}
+	}
+}
+
 func TestMCPDisabledByDefault(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)

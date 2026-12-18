@@ -192,7 +192,7 @@ func (s *Server) mcpCall(call toolCallParams, u *store.User) (string, error) {
 			"vm":          vm,
 			"node":        node,
 			"node_online": s.h.Online(node.ID),
-			"protocols":   buildProtocols(vm),
+			"protocols":   buildProtocols(vm, node),
 		})
 	case "get_overview":
 		stats, err := s.st.Stats()

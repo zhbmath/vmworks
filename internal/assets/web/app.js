@@ -1783,7 +1783,9 @@ function protocolCards(vm, protos) {
   if (!protos.length) return `<div class="empty">${esc(t('conn.not_configured'))}</div>`;
   return protos
     .map((p) => {
-      const val = p.enabled ? p.uri || p.command || '' : t('conn.hint_unconfigured');
+      // 未配置时若服务端给了 hint（例如 PVE 控制台的 SSH 隧道命令），直接显示该提示；
+      // 卡片结构与已配置时完全一致，不新增控件。
+      const val = p.enabled ? p.uri || p.command || '' : p.hint || t('conn.hint_unconfigured');
       return `<div class="proto">
         <div class="proto-head"><span class="proto-name">${esc(p.name)}</span>
           ${p.enabled ? '<span class="badge badge-online">OK</span>' : `<span class="badge badge-offline">${esc(t('conn.not_configured'))}</span>`}
@@ -1791,7 +1793,7 @@ function protocolCards(vm, protos) {
         </div>
         <div class="val">${esc(val)}</div>
         <div class="row tight">
-          ${p.enabled ? `<button class="btn btn-sm" data-act="copy" data-copy="${esc(p.uri || p.command || '')}">${esc(t('action.copy'))}</button>` : ''}
+          ${p.enabled || p.hint ? `<button class="btn btn-sm" data-act="copy" data-copy="${esc(p.uri || p.command || p.hint || '')}">${esc(t('action.copy'))}</button>` : ''}
           ${p.name === 'ssh' && p.enabled ? `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}">${esc(t('conn.web_terminal'))}</button>` : ''}
           ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${esc(vm.id)}/remote.rdp?full=1">${esc(t('conn.rdp_fullscreen'))}</a>` : ''}
           ${p.name === 'vnc' && p.enabled ? `<a class="btn btn-sm" href="${esc(p.link || '/api/vms/' + vm.id + '/remote.vnc')}">${esc(t('conn.vnc_file'))}</a>` : ''}

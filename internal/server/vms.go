@@ -64,7 +64,7 @@ func (s *Server) handleGetVM(w http.ResponseWriter, r *http.Request) {
 		"vm":          vm,
 		"node":        node,
 		"node_online": s.h.Online(node.ID),
-		"protocols":   buildProtocols(vm),
+		"protocols":   buildProtocols(vm, node),
 	})
 }
 
@@ -93,7 +93,7 @@ func (s *Server) loadVMScoped(r *http.Request, id string) (*store.VM, *store.Nod
 }
 
 func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
-	vm, _, err := s.loadVMScoped(r, r.PathValue("id"))
+	vm, node, err := s.loadVMScoped(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
@@ -109,7 +109,7 @@ func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.st.AddEvent("info", "vm.update", vm.NodeID, vm.ID, "更新虚机连接参数: "+vm.Name)
-	writeOK(w, map[string]any{"vm": updated, "protocols": buildProtocols(updated)})
+	writeOK(w, map[string]any{"vm": updated, "protocols": buildProtocols(updated, node)})
 }
 
 type vmActionReq struct {
@@ -557,6 +557,8 @@ type protoView struct {
 	Note        string `json:"note,omitempty"`
 	Link        string `json:"link,omitempty"`
 	PasswordSet bool   `json:"password_set,omitempty"`
+	// Hint 是卡片在「未配置」状态下展示的提示（例如 PVE 控制台的 SSH 隧道命令）。
+	Hint string `json:"hint,omitempty"`
 }
 
 func portOr(v, def int) int {
@@ -585,7 +587,47 @@ func normalizeVNCPort(p int) int {
 	return p
 }
 
-func buildProtocols(vm *store.VM) []protoView {
+// pveSocketConsole 判断该虚机的 VNC 是否走 PVE 的 Unix Socket 控制台。
+// PVE 默认用 -vnc unix:/var/run/qemu-server/<vmid>.vnc 启动 QEMU，不监听 5900 等 TCP 端口，
+// 此时不能用虚机 IP 兜底生成 VNC 地址，只能通过 SSH 隧道转发该 socket。
+// 若 agent 从 qm showcmd 里解析到了 TCP 端口（-vnc 0.0.0.0:xxx），说明控制台已暴露在 TCP 上。
+func pveSocketConsole(vm *store.VM, node *store.Node) bool {
+	if node == nil || !strings.EqualFold(node.Hypervisor, "pve") {
+		return false
+	}
+	if strings.TrimSpace(vm.ExtID) == "" || vm.VNCPort > 0 {
+		return false
+	}
+	return true
+}
+
+// nodeAddr 返回 SSH 隧道使用的节点地址：优先 agent 上报地址，其次主机名 / 节点名。
+func nodeAddr(node *store.Node) string {
+	if node == nil {
+		return ""
+	}
+	if a := strings.TrimSpace(node.Address); a != "" {
+		return a
+	}
+	if h := strings.TrimSpace(node.Hostname); h != "" {
+		return h
+	}
+	return strings.TrimSpace(node.Name)
+}
+
+// pveTunnelCommand 生成 PVE 控制台的 SSH 隧道命令（本地端口 -> <vmid>.vnc socket）。
+func pveTunnelCommand(node *store.Node, vm *store.VM, localPort int) string {
+	addr := nodeAddr(node)
+	if addr == "" {
+		addr = "<PVE地址>"
+	}
+	return fmt.Sprintf("ssh -L %d:/var/run/qemu-server/%s.vnc root@%s", localPort, vm.ExtID, addr)
+}
+
+// defaultPVETunnelPort 是 PVE 控制台 SSH 隧道建议使用的本地端口。
+const defaultPVETunnelPort = 5999
+
+func buildProtocols(vm *store.VM, node *store.Node) []protoView {
 	ip := strings.TrimSpace(vm.IP)
 	sshHost := hostOr(vm.SSHHost, ip)
 	rdpHost := hostOr(vm.RDPHost, ip)
@@ -655,6 +697,13 @@ func buildProtocols(vm *store.VM) []protoView {
 		} else {
 			vnc.Note = "未设置密码"
 		}
+	} else if pveSocketConsole(vm, node) {
+		// PVE 的 noVNC 控制台走 Unix Socket，虚机 IP:5900 并没有服务在听：
+		// 不能拿虚机 IP 兜底，改为给出手工填隧道地址的指引（界面结构不变，只换卡片提示）。
+		vnc.Host = ""
+		vnc.Port = 0
+		vnc.Hint = pveTunnelCommand(node, vm, defaultPVETunnelPort)
+		vnc.Note = fmt.Sprintf("PVE 控制台走 Unix Socket：先执行上面的 SSH 隧道命令，再把连接设置里的 VNC 地址填 127.0.0.1、端口填 %d", defaultPVETunnelPort)
 	} else {
 		vnc.Note = noHost
 	}
@@ -719,7 +768,7 @@ func (s *Server) handleVMConnection(w http.ResponseWriter, r *http.Request) {
 		"vm":          vm,
 		"node":        node,
 		"node_online": s.h.Online(node.ID),
-		"protocols":   buildProtocols(vm),
+		"protocols":   buildProtocols(vm, node),
 		"terminal_ws": fmt.Sprintf("/api/vms/%s/terminal", vm.ID),
 		"tunnel_ws":   fmt.Sprintf("/api/vms/%s/tunnel", vm.ID),
 	})
@@ -786,6 +835,13 @@ func (s *Server) handleVMVNCFile(w http.ResponseWriter, r *http.Request) {
 	host := hostOr(vm.VNCHost, vm.IP)
 	if host == "" {
 		writeErr(w, http.StatusBadRequest, "尚未获取到虚机 IP")
+		return
+	}
+	// PVE 控制台走 Unix Socket 且未手工指定地址时，虚机 IP:5900 上并没有服务，
+	// 直接下发这个 .vnc 文件会连不通，改为提示先建隧道再填写隧道地址。
+	if strings.TrimSpace(vm.VNCHost) == "" && pveSocketConsole(vm, node) {
+		writeErr(w, http.StatusBadRequest, "PVE 控制台走 Unix Socket，不监听 TCP：先执行 %s，再把连接设置里的 VNC 地址填 127.0.0.1、端口填 %d",
+			pveTunnelCommand(node, vm, defaultPVETunnelPort), defaultPVETunnelPort)
 		return
 	}
 	port := normalizeVNCPort(vm.VNCPort)
