@@ -18,6 +18,8 @@ const state = {
   timer: null,
   inited: false,
   users: [],
+  // sidebarW 是左侧树宽度（可拖动，最大半屏），持久化在 localStorage
+  sidebarW: 264,
   // sort 是节点树的排序方式：name=按名称，added=按加入时间（持久化在 localStorage）
   sort: 'name',
 };
@@ -222,8 +224,9 @@ function buildShell() {
           <button class="btn btn-ghost btn-sm" data-act="logout">${esc(t('action.logout'))}</button>
         </div>
       </header>
-      <div class="workspace">
+      <div class="workspace" id="workspace" style="--sidebar-w:${state.sidebarW}px">
         <aside class="sidebar">
+          <div class="sidebar-resizer" id="sidebar-resizer" title="${esc(t('ui.resize_sidebar'))}"></div>
           <div class="sidebar-head">${esc(t('tree.title'))}
             <select id="tree-sort" class="tree-sort" title="${esc(t('tree.sort'))}">
               <option value="name" ${state.sort === 'name' ? 'selected' : ''}>${esc(t('tree.sort_name'))}</option>
@@ -250,6 +253,38 @@ function buildShell() {
       renderTree();
     });
   }
+  initSidebarResize();
+}
+
+// initSidebarResize 让左侧树可以拖动调整宽度（最大半屏），宽度记在浏览器本地。
+function initSidebarResize() {
+  const bar = $('#sidebar-resizer');
+  const ws = $('#workspace');
+  if (!bar || !ws) return;
+  const apply = (w) => {
+    state.sidebarW = w;
+    ws.style.setProperty('--sidebar-w', w + 'px');
+  };
+  bar.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    const startX = ev.clientX;
+    const startW = state.sidebarW;
+    bar.classList.add('dragging');
+    const move = (e) => {
+      const max = Math.max(180, Math.floor(window.innerWidth / 2));
+      apply(Math.min(max, Math.max(180, startW + e.clientX - startX)));
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      bar.classList.remove('dragging');
+      try {
+        localStorage.setItem('vmworks.sidebar', String(state.sidebarW));
+      } catch (e) {}
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+  });
 }
 
 /* ---------------- 数据加载 ---------------- */
@@ -286,6 +321,8 @@ async function boot(force) {
   try {
     const saved = localStorage.getItem('vmworks.sort');
     if (saved === 'added' || saved === 'name') state.sort = saved;
+    const sw = parseInt(localStorage.getItem('vmworks.sidebar') || '', 10);
+    if (sw >= 180) state.sidebarW = sw;
   } catch (e) {}
   state.sel = route.sel;
   state.tab = route.tab;

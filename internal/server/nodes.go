@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -25,9 +24,7 @@ type nodeView struct {
 	GPUs      []string `json:"gpus"`
 }
 
-var reGPUModel = regexp.MustCompile(`\bl20\b`)
-
-// gpuLabels 从节点上报的 PCI 设备里识别显卡型号，用于给节点打标记。
+// gpuLabels 按 vid:pid 识别计算卡型号，只给已知型号打标记（ASPEED 等 BMC 显卡忽略）。
 func gpuLabels(devs []protocol.PCIDevice) []string {
 	seen := make(map[string]bool, 4)
 	out := make([]string, 0, 2)
@@ -37,18 +34,12 @@ func gpuLabels(devs []protocol.PCIDevice) []string {
 		default:
 			continue
 		}
-		name := d.Name
-		low := strings.ToLower(name)
-		label := ""
-		switch {
-		case strings.Contains(low, "6000d"):
-			label = "RTX 6000D"
-		case reGPUModel.MatchString(low):
+		var label string
+		switch strings.ToLower(strings.TrimSpace(d.VendorID)) + ":" + strings.ToLower(strings.TrimSpace(d.DeviceID)) {
+		case "10de:26ba":
 			label = "L20"
-		case strings.Contains(low, "nvidia"):
-			label = "NVIDIA"
-		default:
-			label = name
+		case "10de:2bb9":
+			label = "RTX 6000D"
 		}
 		if label != "" && !seen[label] {
 			seen[label] = true

@@ -259,7 +259,7 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
 
 .workspace {
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w, 264px) minmax(0, 1fr);
   min-height: 0;
 }
 
@@ -269,9 +269,22 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
   display: flex;
   flex-direction: column;
   min-height: 0;
+  position: relative;
   background: #191b1f;
   border-right: 1px solid var(--border);
 }
+
+/* 左侧树右边缘的拖动手柄，最大可拖到半屏宽 */
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 6;
+}
+.sidebar-resizer:hover, .sidebar-resizer.dragging { background: rgba(76, 141, 255, .35); }
 
 .sidebar-head {
   display: flex;
