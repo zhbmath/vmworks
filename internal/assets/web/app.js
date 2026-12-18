@@ -1219,206 +1219,32 @@ async function nodeView() {
 
 /* ---------------- 虚拟机 ---------------- */
 
-// hwDraft 是硬件页的本地草稿：增删的磁盘 / 网卡 / 直通设备先记在这里，点保存才下发。
-let hwDraft = null;
-
-function hwDraftOf(vm) {
-  if (hwDraft && hwDraft.id === vm.id) return hwDraft;
-  hwDraft = {
-    id: vm.id,
-    vcpus: vm.vcpus || 0,
-    memory_mb: vm.memory_mb || 0,
-    disks: (vm.disks || []).map((p) => ({ path: p, removed: false, deleteFiles: false })),
-    addDisks: [],
-    nics: (vm.nics || []).map((n) => ({
-      mac: n.mac || '',
-      model: n.model || 'virtio',
-      bridge: n.bridge || '',
-      type: n.type || 'bridge',
-      target: n.target || '',
-      removed: false,
-    })),
-    addNics: [],
-    hostdevs: (vm.hostdevs || []).map((h) => ({ ...h, removed: false })),
-    addHostdevs: [],
-    nicDirty: false,
-    hostdevDirty: false,
-    dirty: false,
-  };
-  return hwDraft;
-}
-
-// hwNodeId 返回当前硬件页虚机所在节点 ID。
-function hwNodeId() {
-  const id = hwDraft ? hwDraft.id : state.sel.id;
-  const vm = state.vms.find((v) => v.id === id) || {};
-  return vm.node_id || '';
-}
-
-// hwResetDraft 丢弃本地草稿，重新从服务端数据渲染。
-function hwResetDraft() {
-  hwDraft = null;
-  render();
-}
-
-// hwAddDisk 把「新增磁盘」表单内容记入草稿。
-function hwAddDisk() {
-  if (!hwDraft) return;
-  const pathEl = document.getElementById('hw-add-disk-path');
-  const sizeEl = document.getElementById('hw-add-disk-size');
-  const path = pathEl ? pathEl.value.trim() : '';
-  const size = sizeEl ? parseInt(sizeEl.value, 10) || 0 : 0;
-  if (!path && size <= 0) {
-    toast(t('hw.err_disk'), true);
-    return;
-  }
-  hwDraft.addDisks.push({ path, size });
-  hwDraft.dirty = true;
-  render();
-}
-
-// hwAddNic 把选中的网桥 / 型号记入草稿，新增网卡不带 MAC。
-function hwAddNic() {
-  if (!hwDraft) return;
-  const bridgeEl = document.getElementById('hw-add-nic-bridge');
-  const modelEl = document.getElementById('hw-add-nic-model');
-  const bridge = bridgeEl ? bridgeEl.value.trim() : '';
-  if (!bridge) {
-    toast(t('hw.err_nic'), true);
-    return;
-  }
-  const b = nodeAssets(hwNodeId()).bridges.find(
-    (x) => (x.type === 'bridge' ? x.device || x.name : x.name) === bridge
-  );
-  hwDraft.addNics.push({
-    mac: '',
-    model: modelEl ? modelEl.value : 'virtio',
-    bridge,
-    type: b && b.type === 'network' ? 'network' : 'bridge',
-    target: '',
-  });
-  hwDraft.nicDirty = true;
-  hwDraft.dirty = true;
-  render();
-}
-
-// hwAddHostdev 把 PCI 地址 / vendor:device 记入草稿。
-function hwAddHostdev() {
-  if (!hwDraft) return;
-  const el = document.getElementById('hw-add-hostdev');
-  const addr = el ? el.value.trim() : '';
-  if (!addr) {
-    toast(t('hw.err_hostdev'), true);
-    return;
-  }
-  if (hwDraft.hostdevs.concat(hwDraft.addHostdevs.map((a) => ({ address: a }))).some((h) => (h.address || '') === addr)) {
-    toast(t('hw.err_hostdev_dup'), true);
-    return;
-  }
-  hwDraft.addHostdevs.push(addr);
-  hwDraft.hostdevDirty = true;
-  hwDraft.dirty = true;
-  render();
-}
-
-// hwRemoveDisk 弹出确认框，让用户选择「保留文件」还是「彻底删除」。
-function hwRemoveDisk(idx) {
-  if (!hwDraft) return;
-  const row = hwDraft.disks[idx];
-  if (!row) return;
-  openModal({
-    title: t('hw.disk_remove') + ' · ' + row.path,
-    body: `<p class="hint">${esc(t('hw.disk_remove_hint'))}</p>
-      <pre class="code" style="max-height:120px;overflow:auto">${esc(row.path)}</pre>`,
-    footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
-      <button class="btn" data-act="hw-disk-remove" data-idx="${idx}" data-files="0">${esc(t('hw.disk_remove_keep'))}</button>
-      <button class="btn btn-danger" data-act="hw-disk-remove" data-idx="${idx}" data-files="1">${esc(t('hw.disk_remove_wipe'))}</button>`,
-  });
-}
-
+// saveVMHardware 保存硬件页的 vCPU / 内存 / 磁盘路径；虚机需彻底关机，重新开机后生效。
 async function saveVMHardware(id) {
-  const d = hwDraft;
-  if (!d) return;
   const val = (elId) => {
     const el = document.getElementById(elId);
     return el ? el.value.trim() : '';
   };
-  const num = (elId) => parseInt(val(elId), 10) || 0;
-  const vcpus = num('hw-vcpus');
-  const memory = num('hw-mem');
-  if (vcpus && (vcpus < 1 || vcpus > 256)) {
-    toast(t('hw.err_vcpus'), true);
-    return;
-  }
-  if (memory && memory < 128) {
-    toast(t('hw.err_mem'), true);
-    return;
-  }
-  // 现有磁盘按原顺序提交，已标记删除的留空，保证后端下标对齐
-  const disks = d.disks.map((row, i) => (row.removed ? '' : val('hw-disk-' + i) || row.path));
-  const removed = d.disks.filter((r) => r.removed);
-  const pathChanged = disks.some((p, i) => p && p !== d.disks[i].path);
-  const changed =
-    d.dirty || pathChanged || removed.length > 0 || d.addDisks.length > 0 || vcpus !== d.vcpus || memory !== d.memory_mb;
-  if (!changed) {
-    toast(t('hw.no_change'));
-    return;
-  }
+  const disks = [];
+  document.querySelectorAll('[id^="hw-disk-"]').forEach((el) => disks.push(el.value.trim()));
   const body = {
-    vcpus: vcpus || d.vcpus,
-    memory_mb: memory || d.memory_mb,
+    vcpus: parseInt(val('hw-vcpus'), 10) || 0,
+    memory_mb: parseInt(val('hw-mem'), 10) || 0,
     disks,
-    disks_add: d.addDisks.map((a) => ({ path: a.path || '', size_gb: a.size || 0 })),
-    disks_remove: removed.map((r) => r.path),
-    remove_disk_files: removed.filter((r) => r.deleteFiles).map((r) => r.path),
   };
-  const storageEl = document.getElementById('hw-add-disk-storage');
-  if (storageEl) body.storage = storageEl.value;
-  if (d.hostdevDirty) {
-    const isVend = (s) => /^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$/.test(s);
-    body.hostdevs = d.hostdevs
-      .filter((h) => !h.removed)
-      .map((h) => ({ type: h.type || 'pci', address: h.address || '', vendor_id: h.vendor_id || '', device_id: h.device_id || '' }))
-      .concat(
-        d.addHostdevs.map((addr) =>
-          isVend(addr)
-            ? { type: 'pci', address: '', vendor_id: addr.split(':')[0], device_id: addr.split(':')[1] }
-            : { type: 'pci', address: addr, vendor_id: '', device_id: '' }
-        )
-      );
-  }
-  if (d.nicDirty) {
-    body.nics = d.nics
-      .map((n, i) => ({ n, i }))
-      .filter(({ n }) => !n.removed)
-      .map(({ n, i }) => {
-        const bridge = val('hw-nic-bridge-' + i) || n.bridge;
-        const b = nodeAssets(hwNodeId()).bridges.find(
-          (x) => (x.type === 'bridge' ? x.device || x.name : x.name) === bridge
-        );
-        return {
-          mac: n.mac,
-          model: val('hw-nic-model-' + i) || n.model,
-          bridge,
-          type: b ? (b.type === 'network' ? 'network' : 'bridge') : n.type,
-        };
-      })
-      .concat(d.addNics.map((n) => ({ mac: '', model: n.model, bridge: n.bridge, type: n.type })));
-  }
   try {
     const r = await api('/api/vms/' + id + '/hardware', { method: 'POST', body });
     if (r.exit_code !== 0) {
       toast((r.output || '').trim() || 'exit ' + r.exit_code, true);
       return;
     }
-    hwDraft = null;
-    toast((r.output || '').trim() || t('vms.hw_saved'));
+    toast(t('vms.hw_saved'));
     setTimeout(async () => {
       try {
         await loadAll();
       } catch (e) {}
       render();
-    }, 1200);
+    }, 900);
   } catch (e) {
     toast(e.message, true);
   }
@@ -1440,214 +1266,72 @@ async function vmView() {
   if (state.tab === 'network') return vmNetworkView(vm.id || id);
 
   if (state.tab === 'hardware') {
-    const d = hwDraftOf(vm);
+    const disks = vm.disks || [];
     const tpl = !!vm.template;
     const running = String(vm.state || '').toLowerCase() === 'running';
-    const canEdit = !tpl && !running;
-    const isPVE = String(node.hypervisor || '').toLowerCase() === 'pve';
-    // agent 还没上报网卡明细时，只能新增、不能按列表重建网卡
-    const nicReported = !!(vm.nics && vm.nics.length);
-    const dis = (v) => (canEdit ? '' : 'disabled');
-    const bridges = nodeAssets(vm.node_id).bridges.filter((b) => b.active !== false);
-    const bridgeList = bridges
-      .map((b) => `<option value="${esc(b.type === 'bridge' ? b.device || b.name : b.name)}"></option>`)
-      .join('');
-
-    const diskRows = d.disks
-      .map((row, i) => {
-        if (row.removed) {
-          return `<tr class="hw-removed"><td class="mute">${i + 1}</td>
-            <td class="mono small"><s>${esc(row.path)}</s></td>
-            <td>${row.deleteFiles ? `<span class="badge badge-error">${esc(t('hw.disk_pending_wipe'))}</span>` : `<span class="badge badge-paused">${esc(t('hw.disk_pending_remove'))}</span>`}</td>
-            <td class="actions"><button class="btn btn-sm" data-act="hw-disk-undo" data-idx="${i}" ${dis()}>${esc(t('action.cancel'))}</button></td></tr>`;
-        }
-        return `<tr><td class="mute">${i + 1}</td>
-          <td><input class="input input-sm mono hw-disk-path" id="hw-disk-${i}" value="${esc(row.path)}" ${dis()}></td>
-          <td class="mute small">${esc(t('hw.disk_existing'))}</td>
-          <td class="actions"><button class="btn btn-sm btn-danger" data-act="hw-disk-ask" data-idx="${i}" ${dis()}>${esc(t('hw.remove'))}</button></td></tr>`;
-      })
-      .join('');
-    const addDiskRows = d.addDisks
-      .map((a, i) => `<tr class="hw-new"><td class="mute">+</td>
-        <td class="mono small">${a.path ? esc(a.path) : `<span class="mute">${esc(t('hw.disk_auto_path'))}</span>`}
-          <span class="badge badge-running">${esc(t('hw.disk_pending_add'))}</span></td>
-        <td class="mute small">${a.size ? esc(a.size + ' GB') : '—'}</td>
-        <td class="actions"><button class="btn btn-sm" data-act="hw-disk-cancel" data-idx="${i}" ${dis()}>${esc(t('hw.remove'))}</button></td></tr>`)
-      .join('');
-
-    const nicRows = d.nics
-      .map((n, i) => {
-        if (n.removed) {
-          return `<tr class="hw-removed"><td class="mono small"><s>${esc(n.mac || '—')}</s></td>
-            <td class="small">${esc(n.model || 'virtio')}</td>
-            <td class="mono small"><s>${esc(n.bridge || '—')}</s></td>
-            <td><span class="badge badge-error">${esc(t('hw.disk_pending_remove'))}</span></td>
-            <td class="actions"><button class="btn btn-sm" data-act="hw-nic-undo" data-idx="${i}" ${dis()}>${esc(t('action.cancel'))}</button></td></tr>`;
-        }
-        const model = ['virtio', 'e1000', 'e1000e', 'rtl8139', 'vmxnet3'];
-        return `<tr><td class="mono small">${esc(n.mac || '—')}</td>
-          <td><select class="input input-sm" id="hw-nic-model-${i}" ${dis()}>${model
-            .map((m) => `<option value="${m}" ${m === (n.model || 'virtio') ? 'selected' : ''}>${m}</option>`)
-            .join('')}</select></td>
-          <td><input class="input input-sm mono" id="hw-nic-bridge-${i}" list="hw-bridge-list" value="${esc(n.bridge || '')}" placeholder="vmbr0" ${dis()}></td>
-          <td class="mute small">${esc(n.target || '—')}</td>
-          <td class="actions"><button class="btn btn-sm btn-danger" data-act="hw-nic-remove" data-idx="${i}" ${dis()}>${esc(t('hw.remove'))}</button></td></tr>`;
-      })
-      .join('');
-    const addNicRows = d.addNics
-      .map((n, i) => `<tr class="hw-new"><td class="mute">+</td>
-        <td class="small">${esc(n.model || 'virtio')}</td>
-        <td class="mono small">${esc(n.bridge || '—')}</td>
-        <td><span class="badge badge-running">${esc(t('hw.pending_add'))}</span></td>
-        <td class="actions"><button class="btn btn-sm" data-act="hw-nic-cancel" data-idx="${i}" ${dis()}>${esc(t('hw.remove'))}</button></td></tr>`)
-      .join('');
-
-    const hostdevRows = d.hostdevs
-      .map((h, i) => {
-        const vid = [h.vendor_id, h.device_id].filter(Boolean).join(':');
-        if (h.removed) {
-          return `<tr class="hw-removed"><td class="mono small"><s>${esc(h.address || '—')}</s></td>
-            <td class="small"><s>${esc(h.name || '—')}</s></td>
-            <td class="mono small"><s>${esc(vid || '—')}</s></td>
-            <td><span class="badge badge-error">${esc(t('hw.disk_pending_remove'))}</span></td>
-            <td class="actions"><button class="btn btn-sm" data-act="hw-hostdev-undo" data-idx="${i}" ${dis()}>${esc(t('action.cancel'))}</button></td></tr>`;
-        }
-        return `<tr><td class="mono small">${esc(h.address || '—')}</td>
-          <td class="small">${esc(h.name || '—')}</td>
-          <td class="mono small">${esc(vid || '—')}</td>
-          <td class="small mute">${esc(h.driver || '—')}</td>
-          <td class="actions"><button class="btn btn-sm btn-danger" data-act="hw-hostdev-remove" data-idx="${i}" ${dis()}>${esc(t('hw.remove'))}</button></td></tr>`;
-      })
-      .join('');
-    const addHostdevRows = d.addHostdevs
-      .map((a, i) => `<tr class="hw-new"><td class="mono small">${esc(a)}</td>
-        <td class="small mute">—</td><td class="small mute">—</td>
-        <td><span class="badge badge-running">${esc(t('hw.pending_add'))}</span></td>
-        <td class="actions"><button class="btn btn-sm" data-act="hw-hostdev-cancel" data-idx="${i}" ${dis()}>${esc(t('hw.remove'))}</button></td></tr>`)
-      .join('');
-
-    const infoRows = [
+    const canEdit = !tpl;
+    const input = (id, val, unit, w) =>
+      `<input class="input input-sm mono" id="${id}" type="number" min="1" style="width:${w || 110}px" value="${esc(String(val || ''))}" ${canEdit ? '' : 'disabled'}>${
+        unit ? ` <span class="mute small">${unit}</span>` : ''
+      }`;
+    const rows = [
+      [t('vms.vcpus'), canEdit ? input('hw-vcpus', vm.vcpus) : vm.vcpus || '—'],
+      [t('vms.memory'), canEdit ? input('hw-mem', vm.memory_mb, 'MB', 130) : fmtMem(vm.memory_mb)],
       [t('vms.ip'), `<span class="mono">${esc(vm.ip || '—')}</span>`],
       ['VNC', vm.vnc_port ? `<span class="mono">127.0.0.1:${vm.vnc_port}</span>` : '—'],
       ['UUID', `<span class="mono small">${esc(vm.uuid || '—')}</span>`],
       ...(vm.ext_id ? [[t('vms.ext_id'), `<span class="mono">${esc(vm.ext_id)}</span>`]] : []),
       [t('vms.platform'), platformBadge(node.hypervisor)],
       ['OS', esc(vm.os || '—')],
-      [t('vms.autostart'), vm.autostart ? t('ui.yes') : t('ui.no')],
+      [t('vms.autostart'), vm.autostart ? 'yes' : 'no'],
       [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span>`],
       [t('vms.qga'), qgaBadge(vm.qga, vm.qga_running)],
     ];
-
-    const dirty =
-      d.dirty ||
-      d.addDisks.length > 0 ||
-      d.disks.some((r) => r.removed) ||
-      d.addNics.length > 0 ||
-      d.nics.some((n) => n.removed) ||
-      d.addHostdevs.length > 0 ||
-      d.hostdevs.some((h) => h.removed) ||
-      String(vm.vcpus || '') !== String(d.vcpus || '') ||
-      String(vm.memory_mb || '') !== String(d.memory_mb || '');
-
+    // 磁盘：每个磁盘单独一行「磁盘 N | 路径」，可编辑
+    const diskRows = disks.length
+      ? disks
+          .map(
+            (d, i) => `<div class="prop"><div class="k">${esc(t('vms.disk'))} ${i + 1}</div><div class="v">${
+              canEdit
+                ? `<input class="input input-sm mono" id="hw-disk-${i}" style="width:100%;max-width:520px" value="${esc(d)}">`
+                : `<span class="mono small">${esc(d)}</span>`
+            }</div></div>`
+          )
+          .join('')
+      : `<div class="panel-body"><p class="hint">${esc(t('vms.no_disks'))}</p></div>`;
+    // 直通显卡：每块设备一行「直通显卡 N | PCI · 型号 · vendor:device · 驱动」
+    const hostdevs = vm.hostdevs || [];
+    const hdRows = hostdevs.length
+      ? hostdevs
+          .map((h, i) => {
+            const vid = [h.vendor_id, h.device_id].filter(Boolean).join(':');
+            const parts = [
+              h.address ? `<span class="mono small">${esc(h.address)}</span>` : '',
+              h.name ? `<span>${esc(h.name)}</span>` : '',
+              vid ? `<span class="mono small">${esc(vid)}</span>` : '',
+              h.driver ? `<span class="mute small">${esc(h.driver)}</span>` : '',
+            ].filter(Boolean);
+            const text = [h.address, h.name, vid, h.driver].filter(Boolean).join(' · ');
+            return `<div class="prop"><div class="k">${esc(t('vms.gpu'))} ${i + 1}</div><div class="v ellipsis1" title="${esc(text)}">${parts.join(' · ')}</div></div>`;
+          })
+          .join('')
+      : `<div class="panel-body"><p class="hint">${esc(t('vms.hostdev_none'))}</p></div>`;
     return `
       <div class="pane">
-        <div class="panel">
-          <div class="panel-head">${esc(t('tab.hardware'))}
-            ${running ? `<span class="badge badge-paused">${esc(t('hw.running_badge'))}</span>` : ''}
-            ${tpl ? `<span class="badge badge-paused">${esc(t('vms.template'))}</span>` : ''}
-            <div class="spacer"></div>
-            <span class="badge badge-offline">${esc(t('vms.node'))} ${esc(node.name || vm.node_name || '—')}</span>
-          </div>
-          <div class="panel-head">${esc(t('hw.compute'))}</div>
-          <div class="panel-body">
-            <div class="hw-form">
-              <label class="hw-field"><span>vCPU</span>
-                <input class="input input-sm mono" id="hw-vcpus" type="number" min="1" max="256" value="${esc(vm.vcpus || '')}" ${dis()}></label>
-              <label class="hw-field"><span>${esc(t('vms.memory'))}</span>
-                <input class="input input-sm mono" id="hw-mem" type="number" min="128" step="128" value="${esc(vm.memory_mb || '')}" ${dis()}>
-                <em class="mute small">MB</em></label>
+        <div class="panel"><div class="panel-head">${esc(t('tab.hardware'))}</div>
+          <div class="proplist">${rows.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
+          ${disks.length ? `<div class="proplist">${diskRows}</div>` : diskRows}
+          ${hostdevs.length ? `<div class="proplist" style="border-top:1px solid var(--border)">${hdRows}</div>` : hdRows}
+          ${
+            canEdit
+              ? `<div class="panel-body">
+            <div class="row tight">
+              <button class="btn btn-sm btn-primary" data-act="vm-hardware-save" data-id="${esc(vm.id || id)}" ${running ? 'disabled' : ''}>${esc(t('vms.hw_save'))}</button>
             </div>
-            <p class="hint mt8">${esc(canEdit ? t('vms.hw_hint') : t('vms.hw_need_off'))}</p>
-          </div>
-
-          <div class="panel-head">${esc(t('vms.disks'))}<span class="mute small">${d.disks.length + d.addDisks.length}</span></div>
-          ${
-            diskRows || addDiskRows
-              ? `<div class="table-wrap"><table class="table hw-table">
-                  <thead><tr><th style="width:52px">#</th><th>${esc(t('vms.disk_path'))}</th><th style="width:150px">${esc(t('hw.status'))}</th><th style="width:90px"></th></tr></thead>
-                  <tbody>${diskRows}${addDiskRows}</tbody></table></div>`
-              : `<div class="hw-empty">${esc(t('vms.no_disks'))}</div>`
-          }
-          ${
-            canEdit
-              ? `<div class="hw-addbar">
-                  ${
-                    isPVE
-                      ? `<select class="input input-sm" id="hw-add-disk-storage" style="width:160px">
-                           ${nodeAssets(vm.node_id)
-                             .pools.map((p) => `<option value="${esc(p.name)}">${esc(p.name)}</option>`)
-                             .join('') || `<option value="local-lvm">local-lvm</option>`}
-                         </select>`
-                      : `<input class="input input-sm mono" id="hw-add-disk-path" placeholder="/vms/xxx.qcow2" style="width:240px">`
-                  }
-                  <input class="input input-sm" id="hw-add-disk-size" type="number" min="1" placeholder="${esc(t('vms.disk_size'))} (GB)" style="width:130px">
-                  <button class="btn btn-sm" data-act="hw-disk-add">+ ${esc(t('hw.disk_add'))}</button>
-                  <span class="mute small">${esc(t('hw.disk_auto_hint'))}</span>
-                </div>`
+            <p class="hint mt8">${esc(running ? t('vms.hw_need_off') : t('vms.hw_hint'))}</p>
+          </div>`
               : ''
           }
-
-          <div class="panel-head">${esc(t('vms.nics'))}<span class="mute small">${d.nics.length + d.addNics.length}</span></div>
-          ${
-            nicRows || addNicRows
-              ? `<div class="table-wrap"><table class="table hw-table">
-                  <thead><tr><th>MAC</th><th style="width:130px">${esc(t('hw.model'))}</th><th>${esc(t('hw.bridge'))}</th><th style="width:110px">${esc(t('hw.hostif'))}</th><th style="width:90px"></th></tr></thead>
-                  <tbody>${nicRows}${addNicRows}</tbody></table></div>`
-              : `<div class="hw-empty">${esc(nicReported ? t('vmnet.none') : t('hw.nic_unknown'))}</div>`
-          }
-          ${
-            canEdit
-              ? `<div class="hw-addbar">
-                  <input class="input input-sm mono" id="hw-add-nic-bridge" list="hw-bridge-list" placeholder="${esc(t('hw.bridge'))}" style="width:200px">
-                  <select class="input input-sm" id="hw-add-nic-model" style="width:130px">
-                    ${['virtio', 'e1000', 'e1000e', 'rtl8139', 'vmxnet3'].map((m) => `<option value="${m}">${m}</option>`).join('')}
-                  </select>
-                  <button class="btn btn-sm" data-act="hw-nic-add">+ ${esc(t('hw.nic_add'))}</button>
-                  <datalist id="hw-bridge-list">${bridgeList}</datalist>
-                </div>`
-              : ''
-          }
-
-          <div class="panel-head">${esc(t('vms.hostdevs'))}<span class="mute small">${d.hostdevs.length + d.addHostdevs.length}</span></div>
-          ${
-            hostdevRows || addHostdevRows
-              ? `<div class="table-wrap"><table class="table hw-table">
-                  <thead><tr><th style="width:150px">${esc(t('vms.hostdev_addr'))}</th><th>${esc(t('vms.hostdev_name'))}</th><th style="width:120px">Vendor:Device</th><th style="width:110px">${esc(t('vms.hostdev_driver'))}</th><th style="width:90px"></th></tr></thead>
-                  <tbody>${hostdevRows}${addHostdevRows}</tbody></table></div>`
-              : `<div class="hw-empty">${esc(t('vms.hostdev_none'))}</div>`
-          }
-          ${
-            canEdit
-              ? `<div class="hw-addbar">
-                  <input class="input input-sm mono" id="hw-add-hostdev" placeholder="0000:3b:00.0 / 10de:2684" style="width:240px">
-                  <button class="btn btn-sm" data-act="hw-hostdev-add">+ ${esc(t('hw.hostdev_add'))}</button>
-                  <span class="mute small">${esc(t('hw.hostdev_add_hint'))}</span>
-                </div>`
-              : ''
-          }
-
-          ${
-            canEdit
-              ? `<div class="panel-foot hw-foot">
-                  <span class="mute small">${dirty ? esc(t('hw.dirty')) : ''}</span>
-                  <button class="btn btn-sm" data-act="hw-reset" ${dirty ? '' : 'disabled'}>${esc(t('hw.reset'))}</button>
-                  <button class="btn btn-sm btn-primary" data-act="vm-hardware-save" data-id="${esc(vm.id || id)}">${esc(t('vms.hw_save'))}</button>
-                </div>`
-              : ''
-          }
-        </div>
-        <div class="panel"><div class="panel-head">${esc(t('hw.info'))}</div>
-          <div class="proplist">${infoRows.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
         </div>
         <div class="panel"><div class="panel-head">${esc(t('ui.notes'))}</div>
           <div class="panel-body"><p class="hint">${esc(vm.notes || t('ui.no_notes'))}</p></div>
@@ -3111,99 +2795,6 @@ document.addEventListener('click', async (ev) => {
       break;
     case 'vm-actions':
       openVMActions(id, target.dataset.name || '');
-      break;
-    case 'hw-disk-add':
-      hwAddDisk();
-      break;
-    case 'hw-disk-ask':
-      hwRemoveDisk(parseInt(target.dataset.idx, 10));
-      break;
-    case 'hw-disk-remove': {
-      const idx = parseInt(target.dataset.idx, 10);
-      if (!hwDraft || !hwDraft.disks[idx]) return;
-      hwDraft.disks[idx].removed = true;
-      hwDraft.disks[idx].deleteFiles = target.dataset.files === '1';
-      hwDraft.dirty = true;
-      closeModal();
-      render();
-      break;
-    }
-    case 'hw-disk-undo': {
-      const idx = parseInt(target.dataset.idx, 10);
-      if (!hwDraft || !hwDraft.disks[idx]) return;
-      hwDraft.disks[idx].removed = false;
-      hwDraft.disks[idx].deleteFiles = false;
-      render();
-      break;
-    }
-    case 'hw-disk-cancel': {
-      const idx = parseInt(target.dataset.idx, 10);
-      if (!hwDraft || !hwDraft.addDisks[idx]) return;
-      hwDraft.addDisks.splice(idx, 1);
-      render();
-      break;
-    }
-    case 'hw-nic-add':
-      hwAddNic();
-      break;
-    case 'hw-nic-remove': {
-      const idx = parseInt(target.dataset.idx, 10);
-      if (!hwDraft || !hwDraft.nics[idx]) return;
-      const left = hwDraft.nics.filter((n) => !n.removed).length + hwDraft.addNics.length;
-      if (left <= 1) {
-        toast(t('hw.err_last_nic'), true);
-        return;
-      }
-      if (!window.confirm(t('hw.nic_remove_confirm'))) return;
-      hwDraft.nics[idx].removed = true;
-      hwDraft.nicDirty = true;
-      hwDraft.dirty = true;
-      render();
-      break;
-    }
-    case 'hw-nic-cancel': {
-      const idx = parseInt(target.dataset.idx, 10);
-      if (!hwDraft || !hwDraft.addNics[idx]) return;
-      hwDraft.addNics.splice(idx, 1);
-      render();
-      break;
-    }
-    case 'hw-nic-undo': {
-      const idx = parseInt(target.dataset.idx, 10);
-      if (!hwDraft || !hwDraft.nics[idx]) return;
-      hwDraft.nics[idx].removed = false;
-      render();
-      break;
-    }
-    case 'hw-hostdev-add':
-      hwAddHostdev();
-      break;
-    case 'hw-hostdev-remove': {
-      const idx = parseInt(target.dataset.idx, 10);
-      if (!hwDraft || !hwDraft.hostdevs[idx]) return;
-      if (!window.confirm(t('hw.hostdev_remove_confirm'))) return;
-      hwDraft.hostdevs[idx].removed = true;
-      hwDraft.hostdevDirty = true;
-      hwDraft.dirty = true;
-      render();
-      break;
-    }
-    case 'hw-hostdev-cancel': {
-      const idx = parseInt(target.dataset.idx, 10);
-      if (!hwDraft || !hwDraft.addHostdevs[idx]) return;
-      hwDraft.addHostdevs.splice(idx, 1);
-      render();
-      break;
-    }
-    case 'hw-hostdev-undo': {
-      const idx = parseInt(target.dataset.idx, 10);
-      if (!hwDraft || !hwDraft.hostdevs[idx]) return;
-      hwDraft.hostdevs[idx].removed = false;
-      render();
-      break;
-    }
-    case 'hw-reset':
-      hwResetDraft();
       break;
     case 'vm-hardware-save':
       saveVMHardware(id);

@@ -394,31 +394,6 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
 .prop .v.ellipsis1 { word-break: normal; min-width: 0; }
 .prop.head { background: rgba(255, 255, 255, .02); font-weight: 600; color: var(--text-dim); }
 
-/* ---------------- 硬件页 ---------------- */
-
-.hw-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 18px; }
-.hw-field { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
-.hw-field > span { width: 96px; flex: none; color: var(--text-mute); }
-.hw-field .input { width: 150px; }
-.hw-table { table-layout: fixed; }
-.hw-table td { vertical-align: middle; }
-.hw-table th:last-child, .hw-table td.actions { text-align: right; }
-.hw-table td.actions .btn { margin-right: 0; }
-.hw-table td .input { width: 100%; min-width: 0; }
-.hw-table td .btn { white-space: nowrap; }
-.hw-table tr.hw-removed td { opacity: .55; }
-.hw-table tr.hw-new td { background: rgba(62, 207, 142, .05); }
-.hw-empty { padding: 14px 12px; color: var(--text-mute); font-size: 12px; }
-.hw-addbar {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 10px 12px; border-top: 1px solid var(--border);
-}
-.hw-foot {
-  display: flex; align-items: center; gap: 8px; justify-content: flex-end;
-  padding: 10px 12px; border-top: 1px solid var(--border);
-}
-.hw-foot .mute { margin-right: auto; }
-
 .stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
 
 .stat {
