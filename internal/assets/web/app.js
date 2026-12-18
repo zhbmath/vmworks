@@ -1270,6 +1270,7 @@ async function vmView() {
     const tpl = !!vm.template;
     const running = String(vm.state || '').toLowerCase() === 'running';
     const canEdit = !tpl;
+    const online = data.node_online !== false;
     const input = (id, val, unit, w) =>
       `<input class="input input-sm mono" id="${id}" type="number" min="1" style="width:${w || 110}px" value="${esc(String(val || ''))}" ${canEdit ? '' : 'disabled'}>${
         unit ? ` <span class="mute small">${unit}</span>` : ''
@@ -1277,7 +1278,6 @@ async function vmView() {
     const rows = [
       [t('vms.vcpus'), canEdit ? input('hw-vcpus', vm.vcpus) : vm.vcpus || '—'],
       [t('vms.memory'), canEdit ? input('hw-mem', vm.memory_mb, 'MB', 130) : fmtMem(vm.memory_mb)],
-      [t('vms.ip'), `<span class="mono">${esc(vm.ip || '—')}</span>`],
       ['VNC', vm.vnc_port ? `<span class="mono">127.0.0.1:${vm.vnc_port}</span>` : '—'],
       ['UUID', `<span class="mono small">${esc(vm.uuid || '—')}</span>`],
       ...(vm.ext_id ? [[t('vms.ext_id'), `<span class="mono">${esc(vm.ext_id)}</span>`]] : []),
@@ -1333,8 +1333,24 @@ async function vmView() {
               : ''
           }
         </div>
-        <div class="panel"><div class="panel-head">${esc(t('ui.notes'))}</div>
-          <div class="panel-body"><p class="hint">${esc(vm.notes || t('ui.no_notes'))}</p></div>
+        <div class="panel"><div class="panel-head">${esc(t('qga.title'))}</div>
+          <div class="panel-body">
+            <div class="kv">
+              <div class="k">${esc(t('qga.channel'))}</div><div class="v">${vm.qga ? `<span class="badge badge-running">${esc(t('qga.configured'))}</span>` : `<span class="badge badge-stopped">${esc(t('qga.not_configured'))}</span>`}</div>
+              <div class="k">${esc(t('qga.guest'))}</div><div class="v">${vm.qga_running ? `<span class="badge badge-running">${esc(t('qga.running'))}</span>` : `<span class="badge badge-paused">${esc(t('qga.not_running'))}</span>`}</div>
+            </div>
+            <div class="row tight mt8">
+              <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="status" ${online ? '' : 'disabled'}>${esc(t('qga.check'))}</button>
+              <button class="btn btn-sm ${vm.qga && vm.qga_running ? '' : 'btn-primary'}" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="install" data-os="${esc(vmQgaOS(vm))}" ${online ? '' : 'disabled'} title="${vm.qga && vm.qga_running ? esc(t('qga.installed_hint')) : ''}">${esc(t('qga.install'))}</button>
+            </div>
+            <p class="hint">${esc(t('qga.guest_hint'))}</p>
+            <div class="row tight mt8">
+              <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="enable-rdp" ${online ? '' : 'disabled'}>${esc(t('qga.rdp'))}</button>
+              <button class="btn btn-primary btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="osinfo" ${online ? '' : 'disabled'}>${esc(t('vms.os_detect'))}</button>
+            </div>
+            <p class="hint">${esc(t('qga.rdp_hint'))}</p>
+            <pre class="code hidden mt8" id="qga-out" style="max-height:200px;overflow:auto"></pre>
+          </div>
         </div>
       </div>`;
   }
@@ -1426,6 +1442,7 @@ async function vmView() {
       : '';
 
   const rows = [
+    [t('vms.name'), `<span class="mono">${esc(vm.name || '—')}</span>`],
     [t('vms.state'), vmStateBadge(vm.state)],
     ...(vm.template ? [[t('vms.template'), `<span class="badge badge-paused">${esc(t('vms.template'))}</span> <span class="mute small">${esc(t('vms.template_hint'))}</span>`]] : []),
     [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span> ${data.node_online === false ? `<span class="badge badge-offline">${esc(t('status.offline'))}</span>` : ''}`],
@@ -1458,24 +1475,6 @@ async function vmView() {
         </div>
       </div>
       <div class="panel">
-        <div class="panel-head">${esc(t('qga.title'))}</div>
-        <div class="panel-body">
-          <div class="kv">
-            <div class="k">${esc(t('qga.channel'))}</div><div class="v">${vm.qga ? `<span class="badge badge-running">${esc(t('qga.configured'))}</span>` : `<span class="badge badge-stopped">${esc(t('qga.not_configured'))}</span>`}</div>
-            <div class="k">${esc(t('qga.guest'))}</div><div class="v">${vm.qga_running ? `<span class="badge badge-running">${esc(t('qga.running'))}</span>` : `<span class="badge badge-paused">${esc(t('qga.not_running'))}</span>`}</div>
-          </div>
-          <div class="row tight mt8">
-            <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="status" ${online ? '' : 'disabled'}>${esc(t('qga.check'))}</button>
-            <button class="btn btn-sm ${vm.qga && vm.qga_running ? '' : 'btn-primary'}" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="install" data-os="${esc(vmQgaOS(vm))}" ${online ? '' : 'disabled'} title="${vm.qga && vm.qga_running ? esc(t('qga.installed_hint')) : ''}">${esc(t('qga.install'))}</button>
-          </div>
-          <p class="hint">${esc(t('qga.guest_hint'))}</p>
-          <div class="row tight mt8">
-            <button class="btn btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="enable-rdp" ${online ? '' : 'disabled'}>${esc(t('qga.rdp'))}</button>
-            <button class="btn btn-primary btn-sm" data-act="vm-qga" data-id="${esc(vm.id)}" data-qga-action="osinfo" ${online ? '' : 'disabled'}>${esc(t('vms.os_detect'))}</button>
-          </div>
-          <p class="hint">${esc(t('qga.rdp_hint'))}</p>
-          <pre class="code hidden mt8" id="qga-out" style="max-height:200px;overflow:auto"></pre>
-        </div>
         <div class="panel-head">${esc(t('ui.notes'))}</div>
         <div class="panel-body"><p class="hint">${esc(vm.notes || t('ui.no_notes'))}</p></div>
       </div>
