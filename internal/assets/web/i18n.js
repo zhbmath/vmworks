@@ -282,6 +282,7 @@ const I18N = {
     'state.other': '其他',
 
     'conn.title': '连接方式',
+    'conn.settings_title': '连接设置',
     'conn.proto': '协议',
     'conn.host': '地址',
     'conn.port': '端口',
@@ -725,6 +726,7 @@ const I18N = {
     'state.other': 'Other',
 
     'conn.title': 'Connection',
+    'conn.settings_title': 'Connection settings',
     'conn.proto': 'Protocol',
     'conn.host': 'Host',
     'conn.port': 'Port',

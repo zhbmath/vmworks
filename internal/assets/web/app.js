@@ -28,7 +28,7 @@ const TABS = {
   network: ['network'],
   backup: ['backup'],
   node: ['summary', 'vms', 'storage', 'network', 'prepare', 'tasks'],
-  vm: ['summary', 'hardware', 'storage', 'network', 'connections', 'settings', 'tasks'],
+  vm: ['summary', 'hardware', 'storage', 'network', 'connections', 'tasks'],
   settings: ['general', 'security'],
 };
 
@@ -1305,19 +1305,8 @@ async function vmView() {
       </div>`;
   }
 
+  // 连接页：上方「连接方式」卡片（备注压成一行），下方「连接设置」表单（原「设置」页合并进来）
   if (state.tab === 'connections') {
-    return `
-      <div class="panel" style="margin-bottom:12px">
-        <div class="panel-head">${esc(t('conn.title'))}</div>
-        <div class="panel-body">
-          <div class="proto-grid">${protocolCards(vm, protos)}</div>
-          <p class="hint mt16">${esc(t('conn.tunnel_hint'))} <code>${esc(data.tunnel_ws || '')}?proto=vnc</code></p>
-        </div>
-      </div>`;
-  }
-
-  if (state.tab === 'settings') {
-    // 每种协议统一为「地址 / 端口 / 账号 / 密码」四列，逐列对齐
     const row = (name, fields) => `
       <div class="conn-row">
         <div class="conn-name">${esc(name)}</div>
@@ -1331,8 +1320,15 @@ async function vmView() {
     const pass = (fname, id, val) =>
       `<label><span>${esc(t('conn.field_password'))}</span><input type="password" name="${fname}" id="${id}" value="${esc(val || '')}" placeholder="${esc(t('conn.pass_ph'))}" autocomplete="new-password" /></label>`;
     return `
-      <div class="panel">
+      <div class="panel" style="margin-bottom:12px">
         <div class="panel-head">${esc(t('conn.title'))}</div>
+        <div class="panel-body">
+          <div class="proto-grid">${protocolCards(vm, protos)}</div>
+          <p class="hint mt8 ellipsis1">${esc(t('conn.tunnel_hint'))} <code>${esc(data.tunnel_ws || '')}?proto=vnc</code></p>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">${esc(t('conn.settings_title'))}</div>
         <div class="panel-body">
           <div class="conn-rows">
             ${row('SSH',
@@ -1364,7 +1360,6 @@ async function vmView() {
           <div class="grid-2" style="margin-top:14px">
             <div class="field"><label>${esc(t('conn.field_ip'))}</label><input type="text" id="vm-ip" value="${esc(vm.ip || '')}" placeholder="192.168.122.10" /></div>
             <div class="field"><label>${esc(t('conn.field_os'))}</label><input type="text" id="vm-os" value="${esc(vm.os || '')}" placeholder="ubuntu 22.04" /></div>
-            <div class="field"><label>${esc(t('conn.field_notes'))}</label><input type="text" id="vm-notes" value="${esc(vm.notes || '')}" /></div>
           </div>
           <p class="hint">${esc(t('conn.host_hint'))}</p>
           <button class="btn btn-primary btn-sm mt8" data-act="vm-save-settings" data-id="${esc(vm.id)}">${esc(t('action.save'))}</button>
@@ -1425,7 +1420,7 @@ async function vmView() {
             <button class="btn btn-sm" data-act="tab-jump" data-tab="connections" ${tpl ? 'disabled' : ''}>${esc(t('vms.connect'))}</button>
             <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="start" ${tpl ? 'disabled' : ''}>${esc(t('vms.start'))}</button>
             <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="shutdown" ${tpl ? 'disabled' : ''}>${esc(t('vms.shutdown'))}</button>
-            <button class="btn btn-sm" data-act="tab-jump" data-tab="settings">${esc(t('tab.settings'))}</button>
+            <button class="btn btn-sm" data-act="tab-jump" data-tab="connections">${esc(t('conn.settings_title'))}</button>
             <button class="btn btn-sm btn-danger" data-act="vm-delete" data-id="${esc(vm.id)}" data-name="${esc(vm.name || '')}" ${online && !tpl ? '' : 'disabled'}>${esc(t('vms.remove'))}</button>
           </div>
         </div>
@@ -1486,9 +1481,9 @@ function protocolCards(vm, protos) {
           ${p.name === 'rdp' && p.enabled ? `<a class="btn btn-sm" href="/api/vms/${esc(vm.id)}/remote.rdp?full=1">${esc(t('conn.rdp_fullscreen'))}</a>` : ''}
           ${p.name === 'vnc' && p.enabled ? `<a class="btn btn-sm" href="${esc(p.link || '/api/vms/' + vm.id + '/remote.vnc')}">${esc(t('conn.vnc_file'))}</a>` : ''}
         </div>
-        ${p.command && p.enabled ? `<div class="muted small mt8 mono">${esc(p.command)}</div>` : ''}
-        ${p.name === 'vnc' && p.enabled ? `<div class="muted small mt8">${esc(t('conn.vnc_hint'))}</div>` : ''}
-        ${p.note ? `<div class="muted small mt8">${esc(p.note)}</div>` : ''}
+        ${p.command && p.enabled ? `<div class="mute small mt8 mono ellipsis1" title="${esc(p.command)}">${esc(p.command)}</div>` : ''}
+        ${p.name === 'vnc' && p.enabled ? `<div class="mute small mt8 ellipsis1" title="${esc(t('conn.vnc_hint'))}">${esc(t('conn.vnc_hint'))}</div>` : ''}
+        ${p.note ? `<div class="mute small mt8 ellipsis1" title="${esc(p.note)}">${esc(p.note)}</div>` : ''}
       </div>`;
     })
     .join('');
@@ -2136,7 +2131,6 @@ async function saveVMSettings(id) {
       body: {
         ip: val('#vm-ip'),
         os: val('#vm-os'),
-        notes: val('#vm-notes'),
         ssh_user: val('#conn-ssh-user'),
         ssh_host: val('#conn-ssh-host'),
         ssh_port: num('#conn-ssh-port'),

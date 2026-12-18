@@ -45,6 +45,7 @@ a { color: var(--accent-2); }
 .small { font-size: 12px; }
 .spacer { flex: 1; }
 .mt8 { margin-top: 8px; }
+.ellipsis1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mt16 { margin-top: 16px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .row.tight { gap: 6px; }

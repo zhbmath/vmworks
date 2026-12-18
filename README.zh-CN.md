@@ -33,7 +33,7 @@
 | Guest Agent | 探测虚机是否已配置 qemu-guest-agent 通道、guest 内是否在运行，并按 Linux / Windows 给出安装与配置流程；通过 `guest-get-osinfo` 自动获取 guest 的操作系统名称与版本（如 Ubuntu 22.04.3 LTS / Windows 11 Pro），虚机概要直接显示，也可点「探测系统信息」手动刷新 |
 | 一键开 RDP | 桌面版 Linux 虚机可通过 guest-agent 在 guest 内执行 `grdctl`，为用户生成 TLS 证书并开启 GNOME Remote Desktop（空密码、3389），无需 xrdp，直接 mstsc 连接，成功后自动写入虚机 RDP 连接参数 |
 | 远程终端 | 宿主机 Shell 与虚拟机 SSH 终端，都在浏览器内直接打开，流量经 agent 隧道穿透 |
-| 多协议连接 | 为每台虚机生成 **SSH / RDP / VNC / SPICE / RustDesk** 的连接地址与客户端命令，可下载 `.rdp` 文件；VNC 可一键下载 `.vnc` 文件直接调起本地 UltraVNC Viewer |
+| 多协议连接 | 为每台虚机生成 **SSH / RDP / VNC / SPICE / RustDesk** 的连接地址与客户端命令，可下载 `.rdp` 文件；VNC 可一键下载 `.vnc` 文件直接调起本地 UltraVNC Viewer。虚机「连接」页把**连接方式**（协议卡片，说明压成单行）与**连接设置**（地址/端口/账号/密码 + 虚机 IP/OS）合并在一页，保存即写入连接参数 |
 | 中英文界面 | 控制台一键切换中文 / English |
 | PVE 风格布局 | 左侧服务器树（数据中心 → 节点 → 虚拟机）+ 中间标签页工作区 + 底部任务 / 集群日志面板 |
 | 环境自检 | `--install` / 安装脚本自动检查 IOMMU、VFIO、qemu/libvirt、内核参数；`host-prepare` 一键补齐 |
