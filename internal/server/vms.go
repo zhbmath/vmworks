@@ -105,6 +105,10 @@ func (s *Server) handleVMAction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
 		return
 	}
+	if vm.Template {
+		writeErr(w, http.StatusForbidden, "模板虚机不允许开关机等操作，请在 PVE 中先克隆或转换")
+		return
+	}
 	var req vmActionReq
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "请求格式错误")
@@ -193,6 +197,10 @@ func (s *Server) handleDeleteVM(w http.ResponseWriter, r *http.Request) {
 	vm, node, err := s.loadVM(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "虚拟机不存在")
+		return
+	}
+	if vm.Template {
+		writeErr(w, http.StatusForbidden, "模板虚机不允许删除，请在 PVE 中确认后操作")
 		return
 	}
 	var req deleteVMReq

@@ -365,6 +365,7 @@ function renderTree() {
         html += `
           <div class="tree-item vm ${vactive ? 'active' : ''}" style="padding-left:58px" data-act="sel-vm" data-id="${esc(v.id)}">
             ${ICON.vm}<span class="label">${esc(v.name)}</span>
+            ${v.template ? `<span class="badge badge-paused" style="height:14px;padding:0 5px;font-size:9px;margin-left:4px">${esc(t('vms.template'))}</span>` : ''}
             <span class="dot-state ${running ? 'run' : 'stop'}"></span>
           </div>`;
       });
@@ -484,12 +485,13 @@ function toolbarHTML() {
     const vm = state.vms.find((x) => x.id === id) || {};
     const running = String(vm.state || '').toLowerCase() === 'running';
     const online = vm.node_online !== false;
-    return `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(id)}" ${vm.ip || vm.ssh_host ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
-      <button class="btn btn-sm" data-act="vm-connect" data-id="${esc(id)}">${esc(t('vms.connect'))}</button>
-      <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="${running ? 'shutdown' : 'start'}" ${online ? '' : 'disabled'}>${esc(running ? t('vms.shutdown') : t('vms.start'))}</button>
-      <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="reboot" ${online && running ? '' : 'disabled'}>${esc(t('vms.reboot'))}</button>
-      <button class="btn btn-sm btn-danger" data-act="vm-action" data-id="${esc(id)}" data-vm-action="destroy" ${online && running ? '' : 'disabled'}>${esc(t('vms.forceoff'))}</button>
-      <button class="btn btn-sm btn-danger" data-act="vm-delete" data-id="${esc(id)}" data-name="${esc(vm.name || '')}" ${online ? '' : 'disabled'}>${esc(t('vms.remove'))}</button>
+    const tpl = !!vm.template;
+    return `<button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(id)}" ${!tpl && (vm.ip || vm.ssh_host) ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+      <button class="btn btn-sm" data-act="vm-connect" data-id="${esc(id)}" ${tpl ? 'disabled' : ''}>${esc(t('vms.connect'))}</button>
+      <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="${running ? 'shutdown' : 'start'}" ${online && !tpl ? '' : 'disabled'}>${esc(running ? t('vms.shutdown') : t('vms.start'))}</button>
+      <button class="btn btn-sm" data-act="vm-action" data-id="${esc(id)}" data-vm-action="reboot" ${online && running && !tpl ? '' : 'disabled'}>${esc(t('vms.reboot'))}</button>
+      <button class="btn btn-sm btn-danger" data-act="vm-action" data-id="${esc(id)}" data-vm-action="destroy" ${online && running && !tpl ? '' : 'disabled'}>${esc(t('vms.forceoff'))}</button>
+      <button class="btn btn-sm btn-danger" data-act="vm-delete" data-id="${esc(id)}" data-name="${esc(vm.name || '')}" ${online && !tpl ? '' : 'disabled'}>${esc(t('vms.remove'))}</button>
       <button class="btn btn-sm" data-act="vm-actions" data-id="${esc(id)}" data-name="${esc(vm.name || '')}">&hellip;</button>`;
   }
   return '';
@@ -660,7 +662,7 @@ function vmsTable(list) {
       .map((v) => {
         const running = String(v.state || '').toLowerCase() === 'running';
         return `<tr class="clickable" data-act="sel-vm" data-id="${esc(v.id)}">
-          <td><strong>${esc(v.name)}</strong>${v.ext_id ? ` <span class="small mute mono">#${esc(v.ext_id)}</span>` : ''}${v.os ? ` <span class="small mute">${esc(v.os)}</span>` : ''}</td>
+          <td><strong>${esc(v.name)}</strong>${v.template ? ` <span class="badge badge-paused">${esc(t('vms.template'))}</span>` : ''}${v.ext_id ? ` <span class="small mute mono">#${esc(v.ext_id)}</span>` : ''}${v.os ? ` <span class="small mute">${esc(v.os)}</span>` : ''}</td>
           <td>${vmStateBadge(v.state)}</td>
           <td class="small"><span class="mono">${esc(v.node_name || '')}</span>
             ${v.node_online ? '' : `<span class="small mute">(${esc(t('status.offline'))})</span>`}</td>
@@ -668,10 +670,12 @@ function vmsTable(list) {
           <td class="small">${fmtMem(v.memory_mb)}</td>
           <td class="mono small">${esc(v.ip || '—')}</td>
           <td class="actions" data-stop="1">
-            <button class="btn btn-sm" data-act="vm-connect" data-id="${esc(v.id)}">${esc(t('vms.connect'))}</button>
-            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(v.id)}" ${v.ip ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+            <button class="btn btn-sm" data-act="vm-connect" data-id="${esc(v.id)}" ${v.template ? 'disabled' : ''}>${esc(t('vms.connect'))}</button>
+            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(v.id)}" ${v.ip && !v.template ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
             ${
-              running
+              v.template
+                ? `<button class="btn btn-sm" disabled title="${esc(t('vms.template_hint'))}">${esc(t('vms.template'))}</button>`
+                : running
                 ? `<button class="btn btn-sm" data-act="vm-action" data-id="${esc(v.id)}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>`
                 : `<button class="btn btn-sm" data-act="vm-action" data-id="${esc(v.id)}" data-vm-action="start">${esc(t('vms.start'))}</button>`
             }
@@ -1369,6 +1373,7 @@ async function vmView() {
   }
 
   const online = data.node_online !== false;
+  const tpl = !!vm.template;
   // OS 行：qga 可用时提供「探测系统信息」，通过 guest-get-osinfo 取发行版与版本
   const osCell = vm.os
     ? `<span>${esc(vm.os)}</span>`
@@ -1380,6 +1385,7 @@ async function vmView() {
 
   const rows = [
     [t('vms.state'), vmStateBadge(vm.state)],
+    ...(vm.template ? [[t('vms.template'), `<span class="badge badge-paused">${esc(t('vms.template'))}</span> <span class="mute small">${esc(t('vms.template_hint'))}</span>`]] : []),
     [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span> ${data.node_online === false ? `<span class="badge badge-offline">${esc(t('status.offline'))}</span>` : ''}`],
     ...(vm.ext_id ? [[t('vms.ext_id'), `<span class="mono">${esc(vm.ext_id)}</span>`]] : []),
     [t('vms.platform'), platformBadge(node.hypervisor)],
@@ -1400,12 +1406,12 @@ async function vmView() {
         <div class="panel-head">${esc(t('ui.actions'))}</div>
         <div class="panel-body">
           <div class="row tight">
-            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}" ${vm.ip || vm.ssh_host ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
-            <button class="btn btn-sm" data-act="tab-jump" data-tab="connections">${esc(t('vms.connect'))}</button>
-            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="start">${esc(t('vms.start'))}</button>
-            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>
+            <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(vm.id)}" ${!tpl && (vm.ip || vm.ssh_host) ? '' : 'disabled'}>${esc(t('vms.terminal'))}</button>
+            <button class="btn btn-sm" data-act="tab-jump" data-tab="connections" ${tpl ? 'disabled' : ''}>${esc(t('vms.connect'))}</button>
+            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="start" ${tpl ? 'disabled' : ''}>${esc(t('vms.start'))}</button>
+            <button class="btn btn-sm" data-act="vm-action" data-id="${esc(vm.id)}" data-vm-action="shutdown" ${tpl ? 'disabled' : ''}>${esc(t('vms.shutdown'))}</button>
             <button class="btn btn-sm" data-act="tab-jump" data-tab="settings">${esc(t('tab.settings'))}</button>
-            <button class="btn btn-sm btn-danger" data-act="vm-delete" data-id="${esc(vm.id)}" data-name="${esc(vm.name || '')}" ${online ? '' : 'disabled'}>${esc(t('vms.remove'))}</button>
+            <button class="btn btn-sm btn-danger" data-act="vm-delete" data-id="${esc(vm.id)}" data-name="${esc(vm.name || '')}" ${online && !tpl ? '' : 'disabled'}>${esc(t('vms.remove'))}</button>
           </div>
         </div>
       </div>
@@ -1497,12 +1503,15 @@ function settingsView() {
       <div class="panel">
         <div class="panel-head">${esc(t('settings.title'))}</div>
         <div class="proplist">
-          <div class="prop"><div class="k">${esc(t('settings.version'))}</div><div class="v mono">${esc(meta.version || '—')}</div></div>
+          <div class="prop"><div class="k">${esc(t('settings.version'))}</div><div class="v">
+            <button class="btn btn-sm mono" data-act="version-check" title="${esc(t('settings.version_check_title'))}">${esc(meta.version || '—')}</button>
+          </div></div>
           <div class="prop"><div class="k">${esc(t('settings.data_dir'))}</div><div class="v mono small">${esc(meta.data_dir || '—')}</div></div>
           <div class="prop"><div class="k">${esc(t('settings.language'))}</div><div class="v">${LANG === 'zh' ? '中文' : 'English'}</div></div>
           <div class="prop"><div class="k">${esc(t('settings.mcp'))}</div><div class="v">${meta.mcp_enabled ? esc(t('settings.mcp_on')) : esc(t('settings.mcp_off'))}</div></div>
         </div>
       </div>
+      ${updatePanel(meta)}
       <div class="panel">
         <div class="panel-head">${esc(t('ui.actions'))}</div>
         <div class="panel-body">
@@ -1510,6 +1519,45 @@ function settingsView() {
             <button class="btn btn-sm" data-act="tab-jump" data-tab="security">${esc(t('settings.password'))}</button>
             <button class="btn btn-sm" data-act="logout">${esc(t('action.logout'))}</button>
           </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+// updatePanel 渲染「版本更新」面板：当前 / 最新版本、检查周期、上次检查结果与立即检查按钮。
+function updatePanel(meta) {
+  const up = meta.update || {};
+  const enabled = meta.update_enabled !== false;
+  const updating = !!up.updating;
+  const mode = up.mode || 'daily';
+  const modes = ['daily', 'weekly', 'manual'];
+  const opts = modes
+    .map((m) => `<option value="${m}" ${mode === m ? 'selected' : ''} ${enabled ? '' : 'disabled'}>${esc(t('settings.update_mode_' + m))}</option>`)
+    .join('');
+  let result = t('settings.update_never');
+  if (up.last_check_at) {
+    result = fmtDate(up.last_check_at) + ' · ' + (up.last_ok ? t('settings.update_ok') : esc(up.last_error || t('settings.update_failed')));
+  }
+  let banner = '';
+  if (!enabled) banner = `<div class="mute small mt8">${esc(t('settings.update_off'))}</div>`;
+  else if (up.available) banner = `<div class="mt8" style="color:var(--amber)">${esc(t('settings.update_found').replace('{v}', up.latest || ''))}</div>`;
+  return `
+    <div class="panel">
+      <div class="panel-head">${esc(t('settings.update'))}</div>
+      <div class="proplist">
+        <div class="prop"><div class="k">${esc(t('settings.update_current'))}</div><div class="v mono">${esc(up.current || meta.version || '—')}</div></div>
+        <div class="prop"><div class="k">${esc(t('settings.update_latest'))}</div><div class="v mono">${esc(up.latest || '—')}</div></div>
+        <div class="prop"><div class="k">${esc(t('settings.update_mode'))}</div><div class="v">
+          <select id="update-mode" ${enabled ? '' : 'disabled'}>${opts}</select>
+        </div></div>
+        <div class="prop"><div class="k">${esc(t('settings.update_last_check'))}</div><div class="v small">${result}</div></div>
+      </div>
+      <div class="panel-body">
+        ${banner}
+        <div class="row tight mt8">
+          <button class="btn btn-sm ${updating ? '' : 'btn-primary'}" data-act="update-check" ${enabled && !updating ? '' : 'disabled'}>
+            ${esc(updating ? t('settings.update_checking') : t('settings.update_check'))}
+          </button>
         </div>
       </div>
     </div>`;
@@ -2016,6 +2064,16 @@ async function runNodeExec(id) {
 }
 
 function openVMActions(id, name) {
+  const vm = state.vms.find((x) => x.id === id) || {};
+  const tpl = !!vm.template;
+  if (tpl) {
+    openModal({
+      title: name,
+      body: `<p class="small mt16"><span class="badge badge-paused">${esc(t('vms.template'))}</span> ${esc(t('vms.template_hint'))}</p>`,
+      footer: `<button class="btn" data-act="close-modal">${esc(t('action.close'))}</button>`,
+    });
+    return;
+  }
   openModal({
     title: name,
     body: `
@@ -2359,6 +2417,137 @@ async function changePassword() {
   }
 }
 
+/* ---------------- 设置：版本更新 ---------------- */
+
+// checkUpdate 立即检查一次新版本（下载与替换在服务端后台完成，升级成功后会自动重启）。
+async function checkUpdate() {
+  try {
+    const r = await api('/api/update/check', { method: 'POST' });
+    state.meta.update = r.update || {};
+    state.meta.update_enabled = r.enabled !== false;
+    renderContent();
+    pollUpdate(0);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// pollUpdate 轮询检查结果；服务端重启期间请求会短暂失败，失败时继续重试。
+function pollUpdate(n) {
+  if (n > 120) return;
+  setTimeout(async () => {
+    try {
+      const r = await api('/api/update');
+      state.meta.update = r.update || {};
+      state.meta.update_enabled = r.enabled !== false;
+      if (state.sel.type === 'settings') renderContent();
+      if (r.update && r.update.updating) pollUpdate(n + 1);
+    } catch (e) {
+      pollUpdate(n + 1);
+    }
+  }, 1200);
+}
+
+// setUpdateMode 保存检查周期。
+async function setUpdateMode(mode) {
+  try {
+    const r = await api('/api/update', { method: 'PATCH', body: { mode } });
+    state.meta.update = r.update || {};
+    state.meta.update_enabled = r.enabled !== false;
+    toast(t('settings.update_mode_saved'));
+    renderContent();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+/* ---------------- 设置：版本号弹窗（随时手动检查更新） ---------------- */
+
+const RELEASES_URL = 'https://github.com/zhbmath/vmworks/releases';
+
+// openVersionCheck 打开版本弹窗，并立即向 GitHub Releases 查询最新 tag。
+async function openVersionCheck() {
+  state.verCheck = { busy: true, available: false, latest: '', err: '', upgrading: false };
+  renderVersionModal();
+  await runVersionCheck(false);
+}
+
+// runVersionCheck 查询最新版本；upgrade=true 时发现新版本会下载替换并重启。
+async function runVersionCheck(upgrade) {
+  const vc = state.verCheck || {};
+  vc.busy = true;
+  vc.err = '';
+  vc.upgrading = !!upgrade;
+  state.verCheck = vc;
+  renderVersionModal();
+  try {
+    const r = await api('/api/update/check', { method: 'POST', body: { upgrade: !!upgrade } });
+    state.meta.update = r.update || {};
+    state.meta.update_enabled = r.enabled !== false;
+    pollVersionCheck(0);
+  } catch (e) {
+    vc.err = e.message;
+    vc.busy = false;
+    renderVersionModal();
+  }
+}
+
+// pollVersionCheck 轮询检查结果（升级重启期间请求会短暂失败，继续重试）。
+function pollVersionCheck(n) {
+  const vc = state.verCheck;
+  if (!vc || n > 90) return;
+  setTimeout(async () => {
+    try {
+      const r = await api('/api/update');
+      const up = r.update || {};
+      state.meta.update = up;
+      state.meta.update_enabled = r.enabled !== false;
+      vc.latest = up.latest || vc.latest;
+      vc.available = !!up.available;
+      vc.busy = !!up.updating;
+      if (up.last_error) vc.err = up.last_error;
+      renderVersionModal();
+      if (up.updating) pollVersionCheck(n + 1);
+    } catch (e) {
+      pollVersionCheck(n + 1);
+    }
+  }, 1200);
+}
+
+// renderVersionModal 渲染版本弹窗内容。
+function renderVersionModal() {
+  const vc = state.verCheck || {};
+  const up = state.meta.update || {};
+  const current = state.meta.version || up.current || '—';
+  const latest = vc.latest || up.latest || '';
+  let status = '';
+  if (vc.busy) status = `<span class="mute">${esc(vc.upgrading ? t('settings.update_checking') : t('settings.version_checking'))}</span>`;
+  else if (vc.err) status = `<span style="color:var(--red)">${esc(t('settings.version_failed').replace('{e}', vc.err))}</span>`;
+  else if (vc.available) status = `<span style="color:var(--amber)">${esc(t('settings.version_new').replace('{v}', latest))}</span>`;
+  else status = `<span style="color:var(--green)">${esc(t('settings.version_up_to_date'))}</span>`;
+
+  const body = `
+    <div class="proplist">
+      <div class="prop"><div class="k">${esc(t('settings.update_current'))}</div><div class="v mono">${esc(current)}</div></div>
+      <div class="prop"><div class="k">${esc(t('settings.update_latest'))}</div><div class="v mono">${esc(latest || '—')}</div></div>
+      <div class="prop"><div class="k">${esc(t('settings.update_last_check'))}</div><div class="v small">${up.last_check_at ? fmtDate(up.last_check_at) : esc(t('settings.update_never'))}</div></div>
+    </div>
+    <div class="mt8">${status}</div>
+    <div class="hint mt8">${esc(t('settings.version_source'))}
+      <a href="${RELEASES_URL}" target="_blank" rel="noopener">${esc(RELEASES_URL)}</a>
+    </div>`;
+
+  let footer = `<a class="btn btn-sm" href="${RELEASES_URL}" target="_blank" rel="noopener">${esc(t('settings.version_open'))}</a>
+    <div class="spacer"></div>
+    <button class="btn btn-sm" data-act="version-recheck" ${vc.busy ? 'disabled' : ''}>${esc(t('settings.version_recheck'))}</button>`;
+  if (vc.available && !vc.busy) {
+    footer += `<button class="btn btn-primary btn-sm" data-act="version-upgrade">${esc(t('settings.version_upgrade'))}</button>`;
+  }
+  footer += `<button class="btn btn-sm" data-act="close-modal">${esc(t('action.close'))}</button>`;
+
+  openModal({ title: t('settings.version_check_title'), body, footer });
+}
+
 /* ---------------- 自动刷新 ---------------- */
 
 function startAutoRefresh() {
@@ -2574,9 +2763,26 @@ document.addEventListener('click', async (ev) => {
     case 'change-password':
       changePassword();
       break;
+    case 'update-check':
+      checkUpdate();
+      break;
+    case 'version-check':
+      openVersionCheck();
+      break;
+    case 'version-recheck':
+      runVersionCheck(false);
+      break;
+    case 'version-upgrade':
+      runVersionCheck(true);
+      break;
     default:
       break;
   }
+});
+
+// 版本更新：切换检查周期（每天 / 每周 / 手动）
+document.addEventListener('change', (ev) => {
+  if (ev.target && ev.target.id === 'update-mode') setUpdateMode(ev.target.value);
 });
 
 document.addEventListener('keydown', (e) => {

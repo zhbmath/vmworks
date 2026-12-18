@@ -24,7 +24,7 @@ A simple, practical and fast virtual machine (VM) manager built with Go, using a
 | One-line deploy | `bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh)` (script: `scripts/install.sh`) |
 | Node onboarding | Console generates a one-time join token → run one command on the host → the agent dials back |
 | Auto-upgrade | The agent compares versions on connect (and hourly), downloads the matching binary from `/dl/`, self-checks it, replaces itself and restarts (`--auto-update=false` to disable) |
-| Server self-update | The server queries GitHub Releases `/releases/latest` 45s after start and every 6 hours; when a newer tag exists it downloads its own platform binary, self-checks with `--version`, swaps it in and restarts (Windows service via a delayed `sc start` script, Linux via systemd). Disable with `--auto-update=false` |
+| Server self-update | The server queries GitHub Releases `/releases/latest` 45s after start, then on the interval chosen in the console (daily / weekly / manual, with a *Check now* button); when a newer tag exists it downloads its own platform binary, self-checks with `--version`, swaps it in and restarts. Disable with `--auto-update=false` |
 | VM inventory | Collects libvirt/KVM VMs (name, state, vCPU, memory, IP, VNC port, disk paths) via `virsh` |
 | Power actions | start / shutdown / reboot / destroy / suspend / resume, executed through the agent |
 | VM lifecycle | Create (virt-install, qcow2 + virtio + selected bridge/ISO), undefine, destroy, and delete-with-disks (removes the qcow2 files) |
@@ -140,13 +140,18 @@ Both binaries keep themselves in sync with the published releases; no cron job n
 
 | Component | Trigger | Source | Restart |
 | --- | --- | --- | --- |
-| Server | 45s after start, then every 6h | GitHub Releases `latest` (`--update-repo`, `--update-interval`) | Windows: delayed `sc start vmworks` script; Linux: systemd `Restart=always` |
+| Server | 45s after start, then on the interval set in the console (daily / weekly / manual) | GitHub Releases `latest` (`--update-repo`) | Windows: delayed `sc start vmworks` when running as a service, a relaunch script otherwise; Linux: systemd `Restart=always` / forked process |
 | Agent | On `welcome` (each connect), then hourly | The server it is connected to (`/dl/`) | systemd again, or a forked process |
 
+The server check interval is configurable under **Settings → Version update**: daily, weekly or manual,
+plus a *Check now* button. The same panel shows the current version, the latest tag and the result of the
+last check, so a failed check no longer stays invisible in stdout. The **version number itself is a button**:
+click it to query the latest tag on GitHub Releases at any time.
+
 ```bash
-./vmworks --install --addr 0.0.0.0:8008                 # auto-upgrade on (default)
+./vmworks --install --addr 0.0.0.0:8008                 # auto-upgrade on (default, daily)
 ./vmworks --auto-update=false                            # opt out
-./vmworks --update-interval=1h --update-repo=zhbmath/vmworks
+./vmworks --update-mode=weekly --update-repo=zhbmath/vmworks
 vmworks-agent --server http://srv:8008 --token <t> --auto-update=false
 ```
 
@@ -227,6 +232,11 @@ For PVE nodes the console marks the node with a `PVE` badge (tree, node list, no
 `#vmid` next to each VM. VMs, states, vCPU / memory, disks, bridges, `onboot`, qemu-guest-agent state plus guest IP / OS
 are collected automatically. Start / shutdown / reboot / stop / delete are routed through `qm`; create VMs in PVE itself
 and vmworks will pick them up.
+
+Template VMs are detected from `template: 1` in `qm config <vmid>` (same as
+`qm list | grep -v VMID | awk '{print $1}' | xargs -I {} sh -c 'qm config {} | grep -q "^template: 1"'`) and marked
+with a `Template` badge in the tree, VM list and VM summary; power and delete actions are disabled in the UI and
+rejected with `403` by the server so a template cannot be stopped or removed by accident.
 
 ## Commands
 

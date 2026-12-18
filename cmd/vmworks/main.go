@@ -42,19 +42,19 @@ type config struct {
 }
 
 type options struct {
-	install        bool
-	initOnly       bool
-	addr           string
-	dataDir        string
-	publicURL      string
-	mcp            bool
-	agentDir       string
-	debug          bool
-	resetPassword  bool
-	adminUser      string
-	autoUpdate     bool
-	updateInterval time.Duration
-	updateRepo     string
+	install       bool
+	initOnly      bool
+	addr          string
+	dataDir       string
+	publicURL     string
+	mcp           bool
+	agentDir      string
+	debug         bool
+	resetPassword bool
+	adminUser     string
+	autoUpdate    bool
+	updateMode    string
+	updateRepo    string
 }
 
 func main() {
@@ -75,7 +75,7 @@ func main() {
 	agentDir := fs.String("agent-dir", "", "从磁盘目录提供 agent 二进制（开发调试用）")
 	debug := fs.Bool("debug", false, "输出详细访问日志")
 	autoUpdate := fs.Bool("auto-update", true, "自动检查 GitHub Releases 并升级服务端（默认开启）")
-	updateInterval := fs.Duration("update-interval", 6*time.Hour, "检查服务端新版本的间隔")
+	updateMode := fs.String("update-mode", "", "自动检查周期：daily(每天)/weekly(每周)/manual(手动)，默认由控制台设置决定")
 	updateRepo := fs.String("update-repo", "zhbmath/vmworks", "自动升级使用的 GitHub 仓库")
 	showVersion := fs.Bool("version", false, "打印版本号")
 	serviceMode := fs.Bool("service", false, "以系统服务方式运行（由服务管理器传入）")
@@ -119,19 +119,19 @@ func main() {
 	}
 
 	opts := options{
-		install:        *install,
-		initOnly:       *initOnly,
-		addr:           *addr,
-		dataDir:        *dataDir,
-		publicURL:      *publicURL,
-		mcp:            *mcp,
-		agentDir:       *agentDir,
-		debug:          *debug,
-		resetPassword:  *resetPw,
-		adminUser:      *adminUser,
-		autoUpdate:     *autoUpdate,
-		updateInterval: *updateInterval,
-		updateRepo:     *updateRepo,
+		install:       *install,
+		initOnly:      *initOnly,
+		addr:          *addr,
+		dataDir:       *dataDir,
+		publicURL:     *publicURL,
+		mcp:           *mcp,
+		agentDir:      *agentDir,
+		debug:         *debug,
+		resetPassword: *resetPw,
+		adminUser:     *adminUser,
+		autoUpdate:    *autoUpdate,
+		updateMode:    *updateMode,
+		updateRepo:    *updateRepo,
 	}
 	// Windows 服务方式启动时（由 SCM 拉起），交给 svc.Run 托管并汇报状态
 	if *serviceMode || isServiceProcess() {
@@ -175,9 +175,10 @@ func usage() {
   - 带 --install 时会创建管理员账号、把程序注册为系统服务（Windows 用服务管理器，
     Linux 用 systemd unit 并 systemctl enable --now），随后立即返回，可通过
     sc start/stop 或 systemctl status/restart vmworks 管理。
-  - 默认开启服务端自动升级：启动 45 秒后及每 6 小时检查 GitHub Releases，
-    发现新版本时下载当前平台二进制、自检通过后替换自身并重启（--auto-update=false 关闭，
-    --update-interval、--update-repo 可调整）。
+  - 默认开启服务端自动升级：启动 45 秒后检查一次 GitHub Releases，之后按控制台设置的
+    周期（每天 / 每周 / 手动）继续检查；发现新版本时下载当前平台二进制、自检通过后
+    替换自身并重启（--auto-update=false 关闭，--update-mode 设定初始周期，
+    控制台「设置 → 版本更新」可随时改成每天 / 每周 / 手动并立即检查）。
   host-check / host-prepare 覆盖: CPU 虚拟化、IOMMU、Re-Size BAR / ACS / AER（BIOS 项检查）、
   内核参数（amd_iommu / intel_iommu、iommu=pt、vfio-pci.ids）、vfio 模块、nouveau 黑名单、
   qemu/libvirt 软件包、libvirtd 服务、libvirt/kvm 用户组与 /dev/kvm。
@@ -343,16 +344,22 @@ func initApp(opts options, out io.Writer) (*app, error) {
 func (a *app) Start(opts options) error {
 	go a.srv.StartMaintenance(a.ctx)
 	if opts.autoUpdate {
-		go selfupdate.Run(a.ctx, selfupdate.Options{
-			Repo:     opts.updateRepo,
-			Current:  version,
-			Interval: opts.updateInterval,
-			Logger:   a.lg,
+		mode := opts.updateMode
+		if v, err := a.st.GetSetting("update_mode"); err == nil && v != "" {
+			mode = v
+		}
+		up := selfupdate.NewManager(selfupdate.Options{
+			Repo:    opts.updateRepo,
+			Current: version,
+			Mode:    mode,
+			Logger:  a.lg,
 			OnUpgrade: func(from, to string) {
 				a.st.AddEvent("info", "server.upgrade", "", "",
 					fmt.Sprintf("服务端自动升级 %s → %s", from, to))
 			},
 		})
+		a.srv.SetUpdater(up)
+		go up.Run(a.ctx)
 	}
 	ln, err := net.Listen("tcp", a.cfg.Addr)
 	if err != nil {

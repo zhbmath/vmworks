@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS vms (
 	vnc_port     INTEGER NOT NULL DEFAULT 0,
 	os           TEXT NOT NULL DEFAULT '',
 	autostart    INTEGER NOT NULL DEFAULT 0,
+	template     INTEGER NOT NULL DEFAULT 0,
 	ssh_user     TEXT NOT NULL DEFAULT '',
 	ssh_port     INTEGER NOT NULL DEFAULT 0,
 	rdp_port     INTEGER NOT NULL DEFAULT 0,
@@ -125,6 +126,12 @@ CREATE TABLE IF NOT EXISTS events (
 	message TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+
+CREATE TABLE IF NOT EXISTS settings (
+	key        TEXT PRIMARY KEY,
+	value      TEXT NOT NULL DEFAULT '',
+	updated_at INTEGER NOT NULL
+);
 `
 
 // Store 是数据访问入口。
@@ -184,6 +191,7 @@ type VM struct {
 	VNCPort    int    `json:"vnc_port"`
 	OS         string `json:"os"`
 	Autostart  bool   `json:"autostart"`
+	Template   bool   `json:"template"`
 	SSHUser    string `json:"ssh_user"`
 	SSHPort    int    `json:"ssh_port"`
 	RDPPort    int    `json:"rdp_port"`
@@ -283,6 +291,7 @@ func migrate(db *sql.DB) error {
 		{"qga_running", "INTEGER NOT NULL DEFAULT 0"},
 		{"disks", "TEXT NOT NULL DEFAULT ''"},
 		{"hostdevs", "TEXT NOT NULL DEFAULT ''"},
+		{"template", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range cols {
 		if _, err := db.Exec(`ALTER TABLE vms ADD COLUMN ` + c.name + ` ` + c.typ); err != nil &&
@@ -553,7 +562,7 @@ func (s *Store) MarkOffline(before int64) (int64, error) {
 
 /* ---------------- 虚拟机 ---------------- */
 
-const vmColumns = `id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,
+const vmColumns = `id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,template,
 	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,
 	ssh_host,ssh_password,vnc_user,vnc_host,vnc_password,spice_user,spice_host,spice_password,
 	rdp_host,rdp_user,rdp_password,rustdesk_host,rustdesk_port,rustdesk_password,
@@ -561,10 +570,10 @@ const vmColumns = `id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port
 
 func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	v := &VM{}
-	var autostart, qga, qgaRunning int
+	var autostart, template, qga, qgaRunning int
 	var disks, hostdevs string
 	err := sc.Scan(&v.ID, &v.NodeID, &v.Name, &v.UUID, &v.ExtID, &v.State, &v.VCPUs, &v.MemoryMB, &v.IP,
-		&v.VNCPort, &v.OS, &autostart, &v.SSHUser, &v.SSHPort, &v.RDPPort, &v.SpicePort,
+		&v.VNCPort, &v.OS, &autostart, &template, &v.SSHUser, &v.SSHPort, &v.RDPPort, &v.SpicePort,
 		&v.RustdeskID, &v.SSHHost, &v.SSHPass, &v.VNCUser, &v.VNCHost, &v.VNCPass,
 		&v.SpiceUser, &v.SpiceHost, &v.SpicePass,
 		&v.RDPHost, &v.RDPUser, &v.RDPPass, &v.RustdeskHost, &v.RustdeskPort, &v.RustdeskPass,
@@ -573,6 +582,7 @@ func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 		return nil, err
 	}
 	v.Autostart = autostart != 0
+	v.Template = template != 0
 	v.QGA = qga != 0
 	v.QGARunning = qgaRunning != 0
 	v.Disks = decodeStrings(disks)
@@ -593,8 +603,8 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 	for _, v := range vms {
 		id := VMID(nodeID, v.Name)
 		keep[id] = true
-		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,qga,qga_running,disks,hostdevs,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,template,qga,qga_running,disks,hostdevs,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET
 				uuid=excluded.uuid, ext_id=excluded.ext_id, state=excluded.state, vcpus=excluded.vcpus,
 				memory_mb=excluded.memory_mb,
@@ -603,11 +613,12 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 				vnc_port=CASE WHEN vms.vnc_port=0 THEN excluded.vnc_port ELSE vms.vnc_port END,
 				-- OS：仅在用户未填写时用 agent 探测到（qga osinfo）的值，避免覆盖手工配置
 				os=CASE WHEN vms.os='' THEN excluded.os ELSE vms.os END,
-				autostart=excluded.autostart, qga=excluded.qga, qga_running=excluded.qga_running,
+				autostart=excluded.autostart, template=excluded.template,
+				qga=excluded.qga, qga_running=excluded.qga_running,
 				disks=excluded.disks, hostdevs=excluded.hostdevs,
 				updated_at=excluded.updated_at`,
 			id, nodeID, v.Name, v.UUID, v.ExtID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS,
-			boolInt(v.Autostart), boolInt(v.QGA), boolInt(v.QGARunning), encodeStrings(v.Disks),
+			boolInt(v.Autostart), boolInt(v.Template), boolInt(v.QGA), boolInt(v.QGARunning), encodeStrings(v.Disks),
 			encodeHostDevs(v.HostDevs), ts)
 		if err != nil {
 			return err
@@ -868,6 +879,29 @@ func (s *Store) NodeAssets(nodeID string) (*NodeAssets, error) {
 // DeleteVMRecord 删除虚拟机记录。
 func (s *Store) DeleteVMRecord(id string) error {
 	_, err := s.db.Exec(`DELETE FROM vms WHERE id=?`, id)
+	return err
+}
+
+/* ---------------- 键值设置 ---------------- */
+
+// GetSetting 读取一项键值设置；不存在时返回空字符串。
+func (s *Store) GetSetting(key string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return v, nil
+}
+
+// SetSetting 写入一项键值设置（存在则更新）。
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value, now())
 	return err
 }
 

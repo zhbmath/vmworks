@@ -48,26 +48,60 @@ func isService(exe string) bool {
 	return strings.Contains(strings.ToLower(string(out)), strings.ToLower(filepath.Base(exe)))
 }
 
-// Restart 以服务方式运行时，写一个延时脚本在进程退出后把服务重新拉起。
+// Restart 重启自身：服务方式下由延时脚本拉起服务；前台运行时由脚本在退出后重新拉起进程。
 func Restart(exe string, lg *log.Logger) {
-	if !isService(exe) {
-		lg.Printf("当前不是服务方式运行，文件已替换，请手工重启 vmworks 使新版本生效")
-		return
+	if isService(exe) {
+		bat := filepath.Join(os.TempDir(), "vmworks-update.bat")
+		script := "@echo off\r\ntimeout /t 3 /nobreak >nul\r\nsc start vmworks >nul 2>&1\r\ndel \"%~f0\"\r\n"
+		if err := os.WriteFile(bat, []byte(script), 0o644); err != nil {
+			lg.Printf("写重启脚本失败，请手工重启服务: %v", err)
+			return
+		}
+		cmd := exec.Command("cmd.exe", "/c", "start", "/b", bat)
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: detachedProcess}
+		if err := cmd.Start(); err != nil {
+			lg.Printf("触发重启失败，请手工重启服务: %v", err)
+			return
+		}
+		lg.Printf("3 秒后重启 vmworks 服务，当前进程退出")
+		os.Exit(0)
 	}
-	bat := filepath.Join(os.TempDir(), "vmworks-update.bat")
-	script := "@echo off\r\ntimeout /t 3 /nobreak >nul\r\nsc start vmworks >nul 2>&1\r\ndel \"%~f0\"\r\n"
+
+	// 非服务方式（前台 / 双击运行）：没有服务管理器负责拉起，用独立脚本在进程退出后重启新版本
+	bat := filepath.Join(os.TempDir(), "vmworks-update-restart.bat")
+	script := "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nstart \"vmworks\" " + cmdLine(exe, os.Args[1:]) + "\r\ndel \"%~f0\"\r\n"
 	if err := os.WriteFile(bat, []byte(script), 0o644); err != nil {
-		lg.Printf("写重启脚本失败，请手工重启服务: %v", err)
+		lg.Printf("写重启脚本失败，文件已替换，请手工重启 vmworks: %v", err)
 		return
 	}
 	cmd := exec.Command("cmd.exe", "/c", "start", "/b", bat)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: detachedProcess}
 	if err := cmd.Start(); err != nil {
-		lg.Printf("触发重启失败，请手工重启服务: %v", err)
+		lg.Printf("触发重启失败，文件已替换，请手工重启 vmworks: %v", err)
 		return
 	}
-	lg.Printf("3 秒后重启 vmworks 服务，当前进程退出")
+	lg.Printf("2 秒后以新版本重启 vmworks，当前进程退出")
 	os.Exit(0)
+}
+
+// cmdLine 把可执行文件与原始参数拼成一条可在批处理里使用的命令行。
+func cmdLine(exe string, args []string) string {
+	parts := make([]string, 0, len(args)+1)
+	parts = append(parts, quoteArg(exe))
+	for _, a := range args {
+		parts = append(parts, quoteArg(a))
+	}
+	return strings.Join(parts, " ")
+}
+
+func quoteArg(s string) string {
+	if s == "" {
+		return `""`
+	}
+	if !strings.ContainsAny(s, " \t\"") {
+		return s
+	}
+	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
 }
 
 // CleanupOld 清理上一次升级留下的 vmworks.exe.old。

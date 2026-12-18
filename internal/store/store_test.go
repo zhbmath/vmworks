@@ -172,3 +172,22 @@ func TestEventsAndDeleteNode(t *testing.T) {
 
 func strPtr(s string) *string { return &s }
 func intPtr(i int) *int       { return &i }
+
+func TestSettings(t *testing.T) {
+	st := openTest(t)
+	if v, err := st.GetSetting("update_mode"); err != nil || v != "" {
+		t.Fatalf("未写入时应返回空值: %q %v", v, err)
+	}
+	if err := st.SetSetting("update_mode", "weekly"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := st.GetSetting("update_mode"); err != nil || v != "weekly" {
+		t.Fatalf("应读回 weekly: %q %v", v, err)
+	}
+	if err := st.SetSetting("update_mode", "manual"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := st.GetSetting("update_mode"); v != "manual" {
+		t.Fatalf("覆盖写入后应为 manual: %q", v)
+	}
+}

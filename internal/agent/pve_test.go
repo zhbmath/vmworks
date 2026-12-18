@@ -54,6 +54,20 @@ func TestParseQMConfigVM(t *testing.T) {
 	if len(v.Networks) != 2 || v.Networks[0] != "vmbr0" || v.Networks[1] != "vmbr1" {
 		t.Fatalf("网桥解析错误: %+v", v.Networks)
 	}
+	if v.Template {
+		t.Fatalf("普通虚机不应被标记为模板: %+v", v)
+	}
+}
+
+func TestPVEVMFromConfigTemplate(t *testing.T) {
+	cfg := map[string]string{"name": "ubuntu-template", "template": "1", "memory": "2048", "cores": "2"}
+	v := pveVMFromConfig(9000, "stopped", cfg)
+	if !v.Template {
+		t.Fatalf("template: 1 应标记为模板虚机: %+v", v)
+	}
+	if v.Name != "ubuntu-template" || v.State != "stopped" {
+		t.Fatalf("模板虚机其余字段解析错误: %+v", v)
+	}
 }
 
 func TestPVEVMFromConfigMissingName(t *testing.T) {

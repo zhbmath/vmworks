@@ -22,7 +22,7 @@
 | 一键部署 | `bash <(curl -fsSL https://raw.githubusercontent.com/zhbmath/vmworks/main/scripts/install.sh)`（脚本见 `scripts/install.sh`） |
 | 节点纳管 | 控制台「添加节点」生成接入令牌 → 节点上执行一条安装命令 → agent 主动连回，无需开端口 |
 | 自动升级 | agent 连上服务端即比对版本（之后每小时复查），发现与服务端不一致时自动从 `/dl/` 下载同版本二进制、自检通过后替换自身并重启（`--auto-update=false` 可关闭） |
-| 服务端自升级 | 服务端启动 45 秒后及每 6 小时查询 GitHub Releases `/releases/latest`，发现更高版本时下载本平台二进制、`--version` 自检后替换并重启（Windows 服务用延时脚本 `sc start`，Linux 交给 systemd），`--auto-update=false` 关闭 |
+| 服务端自升级 | 服务端启动 45 秒后查询 GitHub Releases `/releases/latest`，之后按控制台设置的周期（每天 / 每周 / 手动，另有「立即检查」）；发现更高版本时下载本平台二进制、`--version` 自检后替换并重启，`--auto-update=false` 关闭 |
 | 虚拟机清单 | 自动采集 libvirt / KVM 虚拟机（名称、状态、vCPU、内存、IP、VNC 端口、磁盘路径） |
 | 开关机 | 开机 / 关机 / 重启 / 强制停止 / 暂停 / 恢复，均通过 agent 在宿主机执行 |
 | 虚机生命周期 | 创建虚拟机（virt-install，qcow2 + virtio + 指定网桥/ISO）、删除定义、销毁、彻底删除（连同 qcow2 磁盘文件） |
@@ -164,13 +164,17 @@ agent 随后主动连回服务端，节点几秒内变为**在线**。
 
 | 组件 | 触发时机 | 版本来源 | 重启方式 |
 | --- | --- | --- | --- |
-| 服务端 | 启动 45 秒后一次，之后每 6 小时 | GitHub Releases `latest`（`--update-repo`、`--update-interval`） | Windows：延时脚本 `sc start vmworks`；Linux：systemd `Restart=always` |
+| 服务端 | 启动 45 秒后一次，之后按控制台设置的周期（每天 / 每周 / 手动） | GitHub Releases `latest`（`--update-repo`） | Windows：服务方式用延时脚本 `sc start`，前台运行由脚本重新拉起；Linux：systemd `Restart=always` / 自行 fork |
 | 节点 agent | 每次连上服务端收到 `welcome`，之后每小时 | 所连接的服务端 `/dl/` | systemd 托管则直接退出重启，否则自行 fork |
 
+服务端的检查周期在「设置 → 版本更新」里选：**每天 / 每周 / 手动**，并可按「立即检查」当场比对一次；
+面板同时显示当前版本、最新版本与上次检查结果（成功/失败原因），不必再翻日志。
+「设置」页里的**版本号本身也是按钮**，点开随时向 GitHub Releases 查询最新 tag（无需等周期）。
+
 ```bash
-./vmworks --install --addr 0.0.0.0:8008     # 默认开启自动升级
+./vmworks --install --addr 0.0.0.0:8008     # 默认开启自动升级，周期默认每天
 ./vmworks --auto-update=false               # 关闭
-./vmworks --update-interval=1h --update-repo=zhbmath/vmworks
+./vmworks --update-mode=weekly --update-repo=zhbmath/vmworks   # 首次启动的初始周期
 vmworks-agent --server http://srv:8008 --token <t> --auto-update=false
 ```
 
@@ -253,6 +257,9 @@ PVE 节点接入后：
 - 虚机清单、状态、vCPU / 内存、磁盘（`storage:volume,size=32G`）、网桥、`onboot`、qemu-guest-agent 状态与
   guest IP / 操作系统（`qm agent`）全部自动采集。
 - 启动 / 关机 / 重启 / 强制关机 / 删除等操作自动走 `qm`；创建虚机请在 PVE 中完成，vmworks 会自动纳管。
+- **模板虚机自动识别**：采集时按 `qm config <vmid>` 里的 `template: 1` 判定
+  （等价于 `qm list | grep -v VMID | awk '{print $1}' | xargs -I {} sh -c 'qm config {} | grep -q "^template: 1"'`），
+  在树 / 列表 / 详情里显示「模板」徽标，并禁用开关机、强制停止、删除等操作，服务端同样拒绝，避免误操作。
 - 存储池来自 `pvesm status`，并补上 `path` / `vgname` / `thinpool` 等来源信息。
 
 ## 常用命令
@@ -268,7 +275,7 @@ vmworks host-prepare --reboot --host-user ubuntu   # 配置完成后重启
 vmworks --mcp                                  # 启用只读 MCP 端点 /mcp
 vmworks --reset-password --user admin          # 重置管理员密码
 vmworks --auto-update=false                    # 关闭服务端自动升级
-vmworks --update-interval=1h --update-repo=zhbmath/vmworks   # 调整检查间隔 / 仓库
+vmworks --update-mode=weekly --update-repo=zhbmath/vmworks   # 初始检查周期 / 仓库
 vmworks --version
 ```
 
@@ -280,7 +287,7 @@ vmworks --version
 | `--agent-dir` | 开发调试：从磁盘目录提供 agent 二进制 |
 | `--mcp` | 开启只读 MCP（Bearer Token 随机生成并在启动信息中打印） |
 | `--auto-update` | 服务端自动升级开关，默认 `true` |
-| `--update-interval` | 检查新版本的间隔，默认 `6h` |
+| `--update-mode` | 初始检查周期 `daily` / `weekly` / `manual`（默认每天；之后可在控制台「设置 → 版本更新」修改） |
 | `--update-repo` | 自动升级使用的 GitHub 仓库，默认 `zhbmath/vmworks` |
 
 节点代理：

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestAssetName(t *testing.T) {
@@ -92,5 +93,51 @@ func TestLatestPicksAsset(t *testing.T) {
 	}
 	if _, _, err := Latest(context.Background(), srv.URL, "zhbmath/vmworks", "plan9", "mips"); err == nil {
 		t.Error("缺少对应资产时应返回错误")
+	}
+}
+
+func TestNormalizeMode(t *testing.T) {
+	cases := map[string]string{
+		"daily":   ModeDaily,
+		"weekly":  ModeWeekly,
+		"manual":  ModeManual,
+		"MANUAL":  ModeManual,
+		" weekly": ModeWeekly,
+		"":        ModeDaily,
+		"6h":      ModeDaily,
+	}
+	for in, want := range cases {
+		if got := NormalizeMode(in); got != want {
+			t.Errorf("NormalizeMode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestModeInterval(t *testing.T) {
+	cases := map[string]time.Duration{
+		ModeDaily:  24 * time.Hour,
+		ModeWeekly: 7 * 24 * time.Hour,
+		ModeManual: 0,
+		"unknown":  24 * time.Hour,
+	}
+	for in, want := range cases {
+		if got := ModeInterval(in); got != want {
+			t.Errorf("ModeInterval(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestManagerStatusAndMode(t *testing.T) {
+	m := NewManager(Options{Current: "v0.7.18", Mode: "bogus"})
+	if st := m.Status(); st.Mode != ModeDaily || st.Current != "v0.7.18" || st.IntervalSec != int64((24*time.Hour).Seconds()) {
+		t.Fatalf("默认状态不符合预期: %+v", st)
+	}
+	m.SetMode("manual")
+	if st := m.Status(); st.Mode != ModeManual || st.IntervalSec != 0 {
+		t.Fatalf("手动模式 IntervalSec 应为 0: %+v", st)
+	}
+	m.SetMode("weekly")
+	if st := m.Status(); st.Mode != ModeWeekly || st.IntervalSec != int64((7*24*time.Hour).Seconds()) {
+		t.Fatalf("每周模式间隔不符: %+v", st)
 	}
 }

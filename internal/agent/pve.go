@@ -159,6 +159,8 @@ func pveVMFromConfig(vmid int, status string, cfg map[string]string) protocol.VM
 		State:     strings.ToLower(strings.TrimSpace(status)),
 		Autostart: cfg["onboot"] == "1",
 		QGA:       pveAgentEnabled(cfg["agent"]),
+		// qm config 里的 template: 1 即模板虚机（只读，不能随意开关机/删除）
+		Template: strings.TrimSpace(cfg["template"]) == "1",
 	}
 	if v.State == "" {
 		v.State = "unknown"

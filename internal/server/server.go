@@ -26,6 +26,7 @@ import (
 	"github.com/zhbmath/vmworks/internal/auth"
 	"github.com/zhbmath/vmworks/internal/hub"
 	"github.com/zhbmath/vmworks/internal/protocol"
+	"github.com/zhbmath/vmworks/internal/selfupdate"
 	"github.com/zhbmath/vmworks/internal/store"
 )
 
@@ -40,6 +41,7 @@ type Config struct {
 	MCPToken   string
 	SessionTTL time.Duration
 	Debug      bool
+	Updater    *selfupdate.Manager // 自动升级管理器，nil 表示未启用
 }
 
 // Server 是 vmworks 服务端。
@@ -86,6 +88,9 @@ func New(cfg Config, st *store.Store, lg *log.Logger) *Server {
 // Hub 返回连接管理中心（测试用）。
 func (s *Server) Hub() *hub.Hub { return s.h }
 
+// SetUpdater 注入自动升级管理器（在开始监听前调用）。
+func (s *Server) SetUpdater(u *selfupdate.Manager) { s.cfg.Updater = u }
+
 func (s *Server) routes() {
 	// 静态资源与控制台
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
@@ -106,6 +111,11 @@ func (s *Server) routes() {
 	// 总览与事件
 	s.mux.HandleFunc("GET /api/overview", s.requireAuth(s.handleOverview))
 	s.mux.HandleFunc("GET /api/events", s.requireAuth(s.handleEvents))
+
+	// 服务端自动升级
+	s.mux.HandleFunc("GET /api/update", s.requireAuth(s.handleUpdateStatus))
+	s.mux.HandleFunc("POST /api/update/check", s.requireAuth(s.handleUpdateCheck))
+	s.mux.HandleFunc("PATCH /api/update", s.requireAuth(s.handleUpdateSettings))
 
 	// 节点
 	s.mux.HandleFunc("GET /api/nodes", s.requireAuth(s.handleListNode))

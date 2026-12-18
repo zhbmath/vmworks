@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,16 +22,290 @@ const (
 	defaultRepo    = "zhbmath/vmworks"
 	minBinarySize  = 2 << 20 // 小于 2MB 视为异常
 	checkUserAgent = "vmworks-selfupdate"
+
+	// ModeDaily / ModeWeekly / ModeManual 是控制台可选的检查周期。
+	ModeDaily  = "daily"
+	ModeWeekly = "weekly"
+	ModeManual = "manual"
+
+	// startupDelay 是服务启动后的首个检查延迟，避免与启动、首次清单上报抢资源。
+	startupDelay = 45 * time.Second
 )
 
 // Options 是自动升级参数。
 type Options struct {
-	Repo      string        // GitHub 仓库，例如 zhbmath/vmworks
-	Current   string        // 当前版本，例如 v0.4.2
-	Interval  time.Duration // 检查间隔，默认 6 小时
-	APIBase   string        // 默认 https://api.github.com（测试可替换）
+	Repo      string // GitHub 仓库，例如 zhbmath/vmworks
+	Current   string // 当前版本，例如 v0.4.2
+	Mode      string // 检查周期：daily / weekly / manual，默认 daily
+	APIBase   string // 默认 https://api.github.com（测试可替换）
 	Logger    *log.Logger
 	OnUpgrade func(from, to string) // 替换成功、重启前回调
+}
+
+// Status 是自动升级的当前状态，供控制台展示。
+type Status struct {
+	Current     string `json:"current"`
+	Latest      string `json:"latest"`
+	Mode        string `json:"mode"`
+	IntervalSec int64  `json:"interval_sec"` // 0 表示只在手动检查时执行
+	LastCheckAt int64  `json:"last_check_at"`
+	LastOK      bool   `json:"last_ok"`
+	LastError   string `json:"last_error"`
+	Available   bool   `json:"available"`
+	Updating    bool   `json:"updating"`
+	UpgradedTo  string `json:"upgraded_to"`
+}
+
+// NormalizeMode 归一化检查周期，非法值回落为每天。
+func NormalizeMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case ModeWeekly:
+		return ModeWeekly
+	case ModeManual:
+		return ModeManual
+	default:
+		return ModeDaily
+	}
+}
+
+// ModeInterval 返回某个检查周期对应的间隔；manual 返回 0（不自动检查）。
+func ModeInterval(mode string) time.Duration {
+	switch NormalizeMode(mode) {
+	case ModeWeekly:
+		return 7 * 24 * time.Hour
+	case ModeManual:
+		return 0
+	default:
+		return 24 * time.Hour
+	}
+}
+
+// Manager 负责按周期检查 GitHub Releases 并自动升级，同时对外暴露状态与手动检查能力。
+type Manager struct {
+	opt Options
+
+	mu         sync.Mutex
+	mode       string
+	lastCheck  int64
+	lastOK     bool
+	lastErr    string
+	latest     string
+	available  bool
+	updating   bool
+	upgradedTo string
+
+	kick        chan bool     // 手动触发：true 允许下载升级，false 只查询版本
+	modeChanged chan struct{} // 周期变更信号
+}
+
+// NewManager 创建自动升级管理器。
+func NewManager(opt Options) *Manager {
+	if opt.Repo == "" {
+		opt.Repo = defaultRepo
+	}
+	if opt.APIBase == "" {
+		opt.APIBase = defaultAPI
+	}
+	if opt.Logger == nil {
+		opt.Logger = log.New(os.Stderr, "[updater] ", log.LstdFlags)
+	}
+	return &Manager{
+		opt:         opt,
+		mode:        NormalizeMode(opt.Mode),
+		kick:        make(chan bool, 1),
+		modeChanged: make(chan struct{}, 1),
+	}
+}
+
+// Mode 返回当前检查周期。
+func (m *Manager) Mode() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mode
+}
+
+// SetMode 设置检查周期。
+func (m *Manager) SetMode(mode string) {
+	mode = NormalizeMode(mode)
+	m.mu.Lock()
+	changed := mode != m.mode
+	m.mode = mode
+	m.mu.Unlock()
+	if !changed {
+		return
+	}
+	select {
+	case m.modeChanged <- struct{}{}:
+	default:
+	}
+	// 从「手动」切到自动周期时立即补一次检查，避免等满一个周期
+	if mode != ModeManual {
+		m.Notify()
+	}
+}
+
+// Notify 触发一次检查并允许自动升级（非阻塞）。
+func (m *Manager) Notify() { m.CheckNow(true) }
+
+// CheckNow 触发一次检查；upgrade=false 时只查询最新版本，不下载替换（非阻塞）。
+func (m *Manager) CheckNow(upgrade bool) {
+	select {
+	case m.kick <- upgrade:
+	default:
+		// 已有待处理的触发：若新的请求要求升级，则升级标记不能被丢弃
+		if upgrade {
+			select {
+			case <-m.kick:
+			default:
+			}
+			select {
+			case m.kick <- true:
+			default:
+			}
+		}
+	}
+}
+
+// Status 返回当前状态快照。
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return Status{
+		Current:     m.opt.Current,
+		Latest:      m.latest,
+		Mode:        m.mode,
+		IntervalSec: int64(ModeInterval(m.mode).Seconds()),
+		LastCheckAt: m.lastCheck,
+		LastOK:      m.lastOK,
+		LastError:   m.lastErr,
+		Available:   m.available,
+		Updating:    m.updating,
+		UpgradedTo:  m.upgradedTo,
+	}
+}
+
+// Run 按设置周期检查并自动升级，直到 ctx 取消。
+func (m *Manager) Run(ctx context.Context) {
+	if !IsRelease(m.opt.Current) {
+		m.opt.Logger.Printf("当前版本 %q 不是正式发布版本，跳过自动升级", m.opt.Current)
+		return
+	}
+	// 启动后稍等片刻，避免与服务启动、首次清单上报抢资源；手动检查可跳过这段等待
+	immediate := false
+	upgrade := true
+	select {
+	case <-ctx.Done():
+		return
+	case upgrade = <-m.kick:
+		immediate = true
+	case <-time.After(startupDelay):
+	}
+	if immediate || m.Mode() != ModeManual {
+		m.check(ctx, upgrade)
+	}
+	for {
+		wait := ModeInterval(m.Mode())
+		var timer *time.Timer
+		var timerC <-chan time.Time
+		if wait > 0 {
+			timer = time.NewTimer(wait)
+			timerC = timer.C
+		}
+		stop := func() {
+			if timer != nil {
+				timer.Stop()
+			}
+		}
+	wait:
+		for {
+			select {
+			case <-ctx.Done():
+				stop()
+				return
+			case up := <-m.kick:
+				stop()
+				m.check(ctx, up)
+				break wait
+			case <-m.modeChanged:
+				stop()
+				break wait
+			case <-timerC:
+				stop()
+				m.check(ctx, true)
+				break wait
+			}
+		}
+	}
+}
+
+// check 检查一次；upgrade 为 true 时发现新版本会下载并替换自身。
+func (m *Manager) check(ctx context.Context, upgrade bool) {
+	m.mu.Lock()
+	if m.updating {
+		m.mu.Unlock()
+		return
+	}
+	m.updating = true
+	m.lastCheck = time.Now().Unix()
+	m.mu.Unlock()
+
+	fail := func(err error) {
+		m.mu.Lock()
+		m.updating = false
+		m.lastOK = false
+		m.lastErr = err.Error()
+		m.mu.Unlock()
+		m.opt.Logger.Printf("检查更新失败: %v", err)
+	}
+
+	tag, link, err := Latest(ctx, m.opt.APIBase, m.opt.Repo, runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		fail(err)
+		return
+	}
+	available := Newer(tag, m.opt.Current)
+	m.mu.Lock()
+	m.latest = tag
+	m.available = available
+	m.lastOK = true
+	m.lastErr = ""
+	m.mu.Unlock()
+	if !available || !upgrade {
+		m.mu.Lock()
+		m.updating = false
+		m.mu.Unlock()
+		return
+	}
+
+	m.opt.Logger.Printf("发现新版本 %s（当前 %s），开始自动升级", tag, m.opt.Current)
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	data, err := download(dctx, link)
+	if err != nil {
+		fail(err)
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		fail(err)
+		return
+	}
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = resolved
+	}
+	if err := Apply(data, tag, exe); err != nil {
+		fail(fmt.Errorf("替换可执行文件失败: %w", err))
+		return
+	}
+	m.mu.Lock()
+	m.upgradedTo = tag
+	m.updating = false
+	m.mu.Unlock()
+	if m.opt.OnUpgrade != nil {
+		m.opt.OnUpgrade(m.opt.Current, tag)
+	}
+	m.opt.Logger.Printf("已升级到 %s，准备重启", tag)
+	Restart(exe, m.opt.Logger)
 }
 
 type release struct {
@@ -39,84 +314,6 @@ type release struct {
 		Name string `json:"name"`
 		URL  string `json:"browser_download_url"`
 	} `json:"assets"`
-}
-
-// Run 周期检查并自动升级，直到 ctx 取消。
-func Run(ctx context.Context, opt Options) {
-	if opt.Repo == "" {
-		opt.Repo = defaultRepo
-	}
-	if opt.Interval <= 0 {
-		opt.Interval = 6 * time.Hour
-	}
-	if opt.APIBase == "" {
-		opt.APIBase = defaultAPI
-	}
-	if opt.Logger == nil {
-		opt.Logger = log.New(os.Stderr, "[updater] ", log.LstdFlags)
-	}
-	if !IsRelease(opt.Current) {
-		opt.Logger.Printf("当前版本 %q 不是正式发布版本，跳过自动升级", opt.Current)
-		return
-	}
-
-	// 启动后稍等片刻，避免与服务启动、首次清单上报抢资源
-	select {
-	case <-ctx.Done():
-		return
-	case <-time.After(45 * time.Second):
-	}
-
-	check := func() {
-		if err := checkOnce(ctx, opt); err != nil {
-			opt.Logger.Printf("检查更新失败: %v", err)
-		}
-	}
-	check()
-	ticker := time.NewTicker(opt.Interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			check()
-		}
-	}
-}
-
-// checkOnce 检查一次，必要时下载并替换自身。
-func checkOnce(ctx context.Context, opt Options) error {
-	tag, link, err := Latest(ctx, opt.APIBase, opt.Repo, runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		return err
-	}
-	if !Newer(tag, opt.Current) {
-		return nil
-	}
-	opt.Logger.Printf("发现新版本 %s（当前 %s），开始自动升级", tag, opt.Current)
-	dctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	data, err := download(dctx, link)
-	if err != nil {
-		return err
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
-		exe = resolved
-	}
-	if err := Apply(data, tag, exe); err != nil {
-		return fmt.Errorf("替换可执行文件失败: %w", err)
-	}
-	if opt.OnUpgrade != nil {
-		opt.OnUpgrade(opt.Current, tag)
-	}
-	opt.Logger.Printf("已升级到 %s，准备重启", tag)
-	Restart(exe, opt.Logger)
-	return nil
 }
 
 // Latest 查询最新发布版本，并返回当前平台对应的下载地址。

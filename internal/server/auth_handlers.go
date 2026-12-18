@@ -54,11 +54,13 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	u := s.currentUser(r)
 	writeOK(w, map[string]any{
-		"user":        u,
-		"version":     s.cfg.Version,
-		"mcp_enabled": s.cfg.MCPEnabled,
-		"agents":      assets.AgentList(),
-		"data_dir":    s.cfg.DataDir,
+		"user":           u,
+		"version":        s.cfg.Version,
+		"mcp_enabled":    s.cfg.MCPEnabled,
+		"agents":         assets.AgentList(),
+		"data_dir":       s.cfg.DataDir,
+		"update":         s.updateStatus(),
+		"update_enabled": s.cfg.Updater != nil,
 	})
 }
 

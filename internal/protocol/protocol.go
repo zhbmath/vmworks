@@ -116,14 +116,16 @@ type VM struct {
 	Name string `json:"name"`
 	UUID string `json:"uuid"`
 	// ExtID 是平台侧的原生 ID：PVE 为 vmid，libvirt 为空（用 UUID / 名称）。
-	ExtID      string    `json:"ext_id,omitempty"`
-	State      string    `json:"state"`
-	VCPUs      int       `json:"vcpus"`
-	MemoryMB   int64     `json:"memory_mb"`
-	IP         string    `json:"ip"`
-	VNCPort    int       `json:"vnc_port"`
-	OS         string    `json:"os"`
-	Autostart  bool      `json:"autostart"`
+	ExtID     string `json:"ext_id,omitempty"`
+	State     string `json:"state"`
+	VCPUs     int    `json:"vcpus"`
+	MemoryMB  int64  `json:"memory_mb"`
+	IP        string `json:"ip"`
+	VNCPort   int    `json:"vnc_port"`
+	OS        string `json:"os"`
+	Autostart bool   `json:"autostart"`
+	// Template 表示该虚机是平台模板（PVE 的 template: 1），只读标记，避免误操作。
+	Template   bool      `json:"template,omitempty"`
 	Disks      []string  `json:"disks,omitempty"`    // 磁盘文件路径（不含光驱）
 	Networks   []string  `json:"networks,omitempty"` // 挂载的网桥设备名或 libvirt 网络名
 	QGA        bool      `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
