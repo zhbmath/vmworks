@@ -17,6 +17,8 @@ const state = {
   dockOpen: true,
   timer: null,
   inited: false,
+  // sort 是节点树的排序方式：name=按名称，added=按加入时间（持久化在 localStorage）
+  sort: 'name',
 };
 
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -214,6 +216,10 @@ function buildShell() {
       <div class="workspace">
         <aside class="sidebar">
           <div class="sidebar-head">${esc(t('tree.title'))}
+            <select id="tree-sort" class="tree-sort" title="${esc(t('tree.sort'))}">
+              <option value="name" ${state.sort === 'name' ? 'selected' : ''}>${esc(t('tree.sort_name'))}</option>
+              <option value="added" ${state.sort === 'added' ? 'selected' : ''}>${esc(t('tree.sort_added'))}</option>
+            </select>
             <button class="btn btn-ghost btn-sm" data-act="refresh" title="${esc(t('action.refresh'))}">⟳</button>
           </div>
           <div class="tree" id="tree"></div>
@@ -268,6 +274,10 @@ async function boot(force) {
     return;
   }
   const route = parseHash();
+  try {
+    const saved = localStorage.getItem('vmworks.sort');
+    if (saved === 'added' || saved === 'name') state.sort = saved;
+  } catch (e) {}
   state.sel = route.sel;
   state.tab = route.tab;
   if (force && !location.hash) writeHash();
@@ -327,7 +337,14 @@ function renderTree() {
   const hit = (s) => !q || String(s || '').toLowerCase().indexOf(q) >= 0;
 
   const nodes = state.nodes.filter((n) => hit(n.name) || hit(n.hostname) || hit(n.address));
-  const vmOf = (id) => state.vms.filter((v) => v.node_id === id && (hit(v.name) || hit(v.ip)));
+  const sortAdded = state.sort === 'added';
+  const cmpName = (a, b) => String(a || '').localeCompare(String(b || ''), 'zh-Hans-CN');
+  nodes.sort((a, b) => (sortAdded ? (a.created_at || 0) - (b.created_at || 0) || cmpName(a.name, b.name) : cmpName(a.name, b.name)));
+  const vmOf = (id) => {
+    const list = state.vms.filter((v) => v.node_id === id && (hit(v.name) || hit(v.ip)));
+    list.sort((a, b) => (sortAdded ? (a.created_at || 0) - (b.created_at || 0) || cmpName(a.name, b.name) : cmpName(a.name, b.name)));
+    return list;
+  };
 
   // 「节点」分组：与存储 / 网络平级，节点列表放在它下面（默认展开，搜索时强制展开）
   const groupOpen = !!q || state.expanded['nodes:group'] !== false;
@@ -1636,7 +1653,7 @@ async function vmView() {
       : '';
 
   const rows = [
-    [t('vms.name'), `<span class="mono">${esc(vm.name || '—')}</span>`],
+    [t('vms.name'), `<span class="mono">${esc((vm.name || '—') + '.' + (node.name || vm.node_name || '—'))}</span>`],
     [t('vms.state'), vmStateBadge(vm.state)],
     ...(vm.template ? [[t('vms.template'), `<span class="badge badge-paused">${esc(t('vms.template'))}</span> <span class="mute small">${esc(t('vms.template_hint'))}</span>`]] : []),
     [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span> ${data.node_online === false ? `<span class="badge badge-offline">${esc(t('status.offline'))}</span>` : ''}`],
@@ -1880,9 +1897,11 @@ function vmStateBadge(s) {
 
 function select(type, id, scope) {
   const scoped = type === 'storage' || type === 'network';
+  // 虚机之间切换时保留当前标签页（例如在「硬件」页点另一台虚机，仍停在硬件页）
+  const keepTab = type === 'vm' && state.sel.type === 'vm' && TABS.vm.indexOf(state.tab) >= 0;
   state.sel = { type, id: id || '' };
   if (scoped) state.sel.scope = scope || 'dc';
-  state.tab = 'summary';
+  state.tab = keepTab ? state.tab : 'summary';
   if (type === 'node') {
     state.expanded['nodes:group'] = true;
     state.expanded[id] = true;
@@ -3033,9 +3052,16 @@ document.addEventListener('click', async (ev) => {
   }
 });
 
-// 版本更新：切换检查周期（每天 / 每周 / 手动）
+// 版本更新：切换检查周期（每天 / 每周 / 手动）；节点树排序方式
 document.addEventListener('change', (ev) => {
   if (ev.target && ev.target.id === 'update-mode') setUpdateMode(ev.target.value);
+  if (ev.target && ev.target.id === 'tree-sort') {
+    state.sort = ev.target.value === 'added' ? 'added' : 'name';
+    try {
+      localStorage.setItem('vmworks.sort', state.sort);
+    } catch (e) {}
+    renderTree();
+  }
 });
 
 document.addEventListener('keydown', (e) => {

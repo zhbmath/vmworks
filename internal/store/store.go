@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS vms (
 	disks        TEXT NOT NULL DEFAULT '',
 	hostdevs     TEXT NOT NULL DEFAULT '',
 	nics         TEXT NOT NULL DEFAULT '',
+	created_at   INTEGER NOT NULL DEFAULT 0,
 	updated_at   INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vms_node_name ON vms(node_id, name);
@@ -221,7 +222,9 @@ type VM struct {
 	HostDevs     []protocol.HostDev `json:"hostdevs"`
 	NICs         []protocol.NIC     `json:"nics"`
 	Notes        string             `json:"notes"`
-	UpdatedAt    int64              `json:"updated_at"`
+	// CreatedAt 是首次发现该虚机的时间（秒），用于「按加入时间」排序。
+	CreatedAt int64 `json:"created_at"`
+	UpdatedAt int64 `json:"updated_at"`
 }
 
 // Event 是操作与状态事件。
@@ -297,12 +300,17 @@ func migrate(db *sql.DB) error {
 		{"hostdevs", "TEXT NOT NULL DEFAULT ''"},
 		{"nics", "TEXT NOT NULL DEFAULT ''"},
 		{"template", "INTEGER NOT NULL DEFAULT 0"},
+		{"created_at", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range cols {
 		if _, err := db.Exec(`ALTER TABLE vms ADD COLUMN ` + c.name + ` ` + c.typ); err != nil &&
 			!strings.Contains(err.Error(), "duplicate column name") {
 			return err
 		}
+	}
+	// 老库没有记录加入时间，用最近更新时间兜底，便于「按加入时间」排序
+	if _, err := db.Exec(`UPDATE vms SET created_at=updated_at WHERE created_at=0`); err != nil {
+		return err
 	}
 	// node_assets 是 v0.3.1 之后新增的表，老库需要补列
 	assetCols := []struct{ name, typ string }{
@@ -573,7 +581,7 @@ const vmColumns = `id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port
 	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,
 	ssh_host,ssh_password,vnc_user,vnc_host,vnc_password,spice_user,spice_host,spice_password,
 	rdp_host,rdp_user,rdp_password,rustdesk_host,rustdesk_port,rustdesk_password,
-	qga,qga_running,disks,hostdevs,nics,notes,updated_at`
+	qga,qga_running,disks,hostdevs,nics,notes,created_at,updated_at`
 
 func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	v := &VM{}
@@ -584,7 +592,7 @@ func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 		&v.RustdeskID, &v.SSHHost, &v.SSHPass, &v.VNCUser, &v.VNCHost, &v.VNCPass,
 		&v.SpiceUser, &v.SpiceHost, &v.SpicePass,
 		&v.RDPHost, &v.RDPUser, &v.RDPPass, &v.RustdeskHost, &v.RustdeskPort, &v.RustdeskPass,
-		&qga, &qgaRunning, &disks, &hostdevs, &nics, &v.Notes, &v.UpdatedAt)
+		&qga, &qgaRunning, &disks, &hostdevs, &nics, &v.Notes, &v.CreatedAt, &v.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -611,8 +619,8 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 	for _, v := range vms {
 		id := VMID(nodeID, v.Name)
 		keep[id] = true
-		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,template,qga,qga_running,disks,hostdevs,nics,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,template,qga,qga_running,disks,hostdevs,nics,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET
 				uuid=excluded.uuid, ext_id=excluded.ext_id, state=excluded.state, vcpus=excluded.vcpus,
 				memory_mb=excluded.memory_mb,
@@ -627,7 +635,7 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 				updated_at=excluded.updated_at`,
 			id, nodeID, v.Name, v.UUID, v.ExtID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS,
 			boolInt(v.Autostart), boolInt(v.Template), boolInt(v.QGA), boolInt(v.QGARunning), encodeStrings(v.Disks),
-			encodeHostDevs(v.HostDevs), encodeNICs(v.NICs), ts)
+			encodeHostDevs(v.HostDevs), encodeNICs(v.NICs), ts, ts)
 		if err != nil {
 			return err
 		}
