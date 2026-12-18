@@ -1247,6 +1247,7 @@ async function nodeView() {
     [t('nodes.agent_version'), agentCell],
     [t('nodes.platform'), platformBadge(n.hypervisor)],
     [t('nodes.gpu'), ((data.gpus || n.gpus || []).length ? (data.gpus || n.gpus || []).map((g) => esc(g)).join(' / ') : esc(t('nodes.gpu_none')))],
+    [t('vms.title'), String(vms.length)],
     [t('nodes.listen_addr'), `<span class="mono">${esc(n.listen_addr || '—')}</span>`],
     [t('nodes.last_seen'), esc(n.last_seen ? fmtDate(n.last_seen) : '—')],
   ];
@@ -1258,8 +1259,6 @@ async function nodeView() {
         <div class="proplist">
           ${kv.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}
         </div>
-        <div class="panel-head">${esc(t('vms.title'))}<span class="mute small">${vms.length}</span></div>
-        ${vmsTable(vms.slice(0, 8))}
       </div>
       <div class="panel">
         <div class="panel-head">${esc(t('ui.actions'))}</div>
