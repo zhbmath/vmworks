@@ -163,6 +163,29 @@ input:focus, select:focus, textarea:focus {
 }
 textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-size: 12.5px; }
 
+/* 密码框：右侧「小眼睛」按钮，点击切换明文 / 掩码 */
+.pass-wrap { position: relative; display: block; flex: 1 1 auto; width: 100%; min-width: 0; }
+.pass-wrap input { padding-right: 30px; box-sizing: border-box; }
+.pass-eye {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-mute);
+  cursor: pointer;
+}
+.pass-eye:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
+.pass-eye.on { color: var(--accent); }
+
 /* ---------------- 整体骨架 ---------------- */
 
 .app {

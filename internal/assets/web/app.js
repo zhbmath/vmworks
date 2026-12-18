@@ -47,6 +47,7 @@ const ICON = {
   backup: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 2.2v7.1M5.2 6.6 8 9.4l2.8-2.8"/><path d="M2.6 10.4v2.1c0 .6.5 1.1 1.1 1.1h8.6c.6 0 1.1-.5 1.1-1.1v-2.1"/></svg>',
   search: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></svg>',
   caret: '<svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5 11 8l-5 4.5"/></svg>',
+  eye: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.6 8S4 3.9 8 3.9 14.4 8 14.4 8 12 12.1 8 12.1 1.6 8 1.6 8Z"/><circle cx="8" cy="8" r="1.7"/></svg>',
 };
 
 /* ---------------- 基础工具 ---------------- */
@@ -54,6 +55,13 @@ const ICON = {
 function esc(s) {
   if (s === null || s === undefined) return '';
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// passWrap 给密码框套一层容器并加「小眼睛」按钮，点击可切换明文 / 掩码。
+function passWrap(inputHTML) {
+  return `<span class="pass-wrap">${inputHTML}<button type="button" class="pass-eye" data-act="toggle-pass" title="${esc(
+    t('action.show_password')
+  )}" aria-label="${esc(t('action.show_password'))}">${ICON.eye}</button></span>`;
 }
 
 function fmtAgo(ts) {
@@ -159,7 +167,7 @@ function renderLogin(message) {
         </div>
         <div class="field">
           <label>${esc(t('login.password'))}</label>
-          <input type="password" name="password" autocomplete="new-password" />
+          ${passWrap('<input type="password" name="password" autocomplete="new-password" />')}
         </div>
         <button class="btn btn-primary" style="width:100%;justify-content:center;margin-top:6px" type="submit">
           ${esc(t('login.submit'))}
@@ -1579,7 +1587,9 @@ async function vmView() {
     const port = (fname, id, val, ph) => f(t('conn.field_port'), fname, id, val, ph, 'number');
     const user = (fname, id, val, ph) => f(t('conn.field_user'), fname, id, val, ph);
     const pass = (fname, id, val) =>
-      `<label><span>${esc(t('conn.field_password'))}</span><input type="password" name="${fname}" id="${id}" value="${esc(val || '')}" placeholder="${esc(t('conn.pass_ph'))}" autocomplete="new-password" /></label>`;
+      `<label><span>${esc(t('conn.field_password'))}</span>${passWrap(
+        `<input type="password" name="${fname}" id="${id}" value="${esc(val || '')}" placeholder="${esc(t('conn.pass_ph'))}" autocomplete="new-password" />`
+      )}</label>`;
     return `
       <div class="panel" style="margin-bottom:12px">
         <div class="panel-head">${esc(t('conn.title'))}</div>
@@ -1740,8 +1750,8 @@ function settingsView() {
           <div class="panel-head">${esc(t('settings.password'))}</div>
           <div class="panel-body">
             <div class="grid-2">
-              <div class="field"><label>${esc(t('settings.old_password'))}</label><input type="password" id="old-pass" autocomplete="off" /></div>
-              <div class="field"><label>${esc(t('settings.new_password'))}</label><input type="password" id="new-pass" autocomplete="new-password" /></div>
+              <div class="field"><label>${esc(t('settings.old_password'))}</label>${passWrap('<input type="password" id="old-pass" autocomplete="off" />')}</div>
+              <div class="field"><label>${esc(t('settings.new_password'))}</label>${passWrap('<input type="password" id="new-pass" autocomplete="new-password" />')}</div>
             </div>
             <button class="btn btn-primary btn-sm" data-act="change-password">${esc(t('action.save'))}</button>
           </div>
@@ -2629,7 +2639,7 @@ function openVMSSH(vmId, vmName) {
     title: t('conn.ssh_login') + ' · ' + (vmName || ''),
     body: `
       <div class="field"><label>${esc(t('conn.username'))}</label><input type="text" id="ssh-user" placeholder="root" value="" autocomplete="off" /></div>
-      <div class="field"><label>${esc(t('conn.password'))}</label><input type="password" id="ssh-pass" autocomplete="new-password" /></div>
+      <div class="field"><label>${esc(t('conn.password'))}</label>${passWrap('<input type="password" id="ssh-pass" autocomplete="new-password" />')}</div>
       <div class="field"><label>${esc(t('conn.private_key'))}</label><textarea id="ssh-key" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></div>
       <p class="hint">SSH 流量经节点代理转发，无需服务端直连虚拟机网络。</p>`,
     footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
@@ -2847,6 +2857,16 @@ document.addEventListener('click', async (ev) => {
   const vm = state.vms.find((v) => v.id === id);
 
   switch (act) {
+    case 'toggle-pass': {
+      const wrap = target.closest('.pass-wrap');
+      const input = wrap ? wrap.querySelector('input') : null;
+      if (!input) break;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      target.classList.toggle('on', show);
+      target.title = show ? t('action.hide_password') : t('action.show_password');
+      break;
+    }
     case 'sel-dc':
       select('dc', '');
       break;
