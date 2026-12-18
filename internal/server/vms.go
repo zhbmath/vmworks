@@ -566,11 +566,20 @@ func buildProtocols(vm *store.VM) []protoView {
 	vncPort := normalizeVNCPort(vm.VNCPort)
 	spicePort := portOr(vm.SpicePort, 5930)
 
-	noHost := "未填写地址，且节点尚未上报虚机 IP（可在「连接设置」中手工填写）"
+	// 「已配置」= 用户为该协议填过地址/端口/账号/密码/ID，或平台探测到端口；
+	// 只是拿虚机 IP 兜底出来的协议算未配置，卡片上不显示 OK。
+	sshConfigured := strings.TrimSpace(vm.SSHHost) != "" || vm.SSHPort > 0 || vm.SSHUser != "" || vm.SSHPass != ""
+	rdpConfigured := strings.TrimSpace(vm.RDPHost) != "" || vm.RDPPort > 0 || vm.RDPUser != "" || vm.RDPPass != ""
+	vncConfigured := strings.TrimSpace(vm.VNCHost) != "" || vm.VNCPort > 0 || vm.VNCUser != "" || vm.VNCPass != ""
+	spiceConfigured := strings.TrimSpace(vm.SpiceHost) != "" || vm.SpicePort > 0 || vm.SpiceUser != "" || vm.SpicePass != ""
+	rdConfigured := strings.TrimSpace(vm.RustdeskHost) != "" || strings.TrimSpace(vm.RustdeskID) != "" ||
+		vm.RustdeskPort > 0 || vm.RustdeskPass != ""
+
+	noHost := "未配置：可在下方「连接设置」中填写地址"
 	out := make([]protoView, 0, 5)
 
-	ssh := protoView{Name: "ssh", Host: sshHost, Port: sshPort, User: vm.SSHUser, Enabled: sshHost != "", PasswordSet: vm.SSHPass != ""}
-	if sshHost != "" {
+	ssh := protoView{Name: "ssh", Host: sshHost, Port: sshPort, User: vm.SSHUser, Enabled: sshConfigured, PasswordSet: vm.SSHPass != ""}
+	if sshConfigured {
 		at := ""
 		if vm.SSHUser != "" {
 			at = url.QueryEscape(vm.SSHUser) + "@"
@@ -589,8 +598,8 @@ func buildProtocols(vm *store.VM) []protoView {
 	if rdpUser == "" {
 		rdpUser = vm.SSHUser
 	}
-	rdp := protoView{Name: "rdp", Host: rdpHost, Port: rdpPort, User: rdpUser, Enabled: rdpHost != ""}
-	if rdpHost != "" {
+	rdp := protoView{Name: "rdp", Host: rdpHost, Port: rdpPort, User: rdpUser, Enabled: rdpConfigured}
+	if rdpConfigured {
 		rdp.URI = fmt.Sprintf("rdp://%s:%d", rdpHost, rdpPort)
 		rdp.Command = fmt.Sprintf("mstsc /v:%s:%d", rdpHost, rdpPort)
 		rdp.Link = "/api/vms/" + vm.ID + "/remote.rdp"
@@ -603,8 +612,8 @@ func buildProtocols(vm *store.VM) []protoView {
 	}
 	out = append(out, rdp)
 
-	vnc := protoView{Name: "vnc", Host: vncHost, Port: vncPort, User: vm.VNCUser, Enabled: vncHost != ""}
-	if vncHost != "" {
+	vnc := protoView{Name: "vnc", Host: vncHost, Port: vncPort, User: vm.VNCUser, Enabled: vncConfigured}
+	if vncConfigured {
 		vnc.URI = fmt.Sprintf("vnc://%s:%d", vncHost, vncPort)
 		vnc.Command = fmt.Sprintf("vncviewer %s:%d", vncHost, vncPort)
 		vnc.Link = "/api/vms/" + vm.ID + "/remote.vnc"
@@ -619,8 +628,8 @@ func buildProtocols(vm *store.VM) []protoView {
 	}
 	out = append(out, vnc)
 
-	spice := protoView{Name: "spice", Host: spiceHost, Port: spicePort, User: vm.SpiceUser, Enabled: spiceHost != ""}
-	if spiceHost != "" {
+	spice := protoView{Name: "spice", Host: spiceHost, Port: spicePort, User: vm.SpiceUser, Enabled: spiceConfigured}
+	if spiceConfigured {
 		spice.URI = fmt.Sprintf("spice://%s:%d", spiceHost, spicePort)
 		spice.Command = fmt.Sprintf("remote-viewer spice://%s:%d", spiceHost, spicePort)
 		spice.PasswordSet = vm.SpicePass != ""
@@ -640,8 +649,8 @@ func buildProtocols(vm *store.VM) []protoView {
 			target = rdHost
 		}
 	}
-	rd := protoView{Name: "rustdesk", Host: rdHost, Port: vm.RustdeskPort, Enabled: target != ""}
-	if target != "" {
+	rd := protoView{Name: "rustdesk", Host: rdHost, Port: vm.RustdeskPort, Enabled: rdConfigured}
+	if rdConfigured {
 		rd.URI = "rustdesk://" + target
 		rd.Command = target
 		rd.PasswordSet = vm.RustdeskPass != ""

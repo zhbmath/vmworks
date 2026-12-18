@@ -1816,7 +1816,7 @@ function protocolCards(vm, protos) {
   if (!protos.length) return `<div class="empty">${esc(t('conn.not_configured'))}</div>`;
   return protos
     .map((p) => {
-      const val = p.enabled ? p.uri || p.command || '' : t('conn.not_configured');
+      const val = p.enabled ? p.uri || p.command || '' : t('conn.hint_unconfigured');
       return `<div class="proto">
         <div class="proto-head"><span class="proto-name">${esc(p.name)}</span>
           ${p.enabled ? '<span class="badge badge-online">OK</span>' : `<span class="badge badge-offline">${esc(t('conn.not_configured'))}</span>`}

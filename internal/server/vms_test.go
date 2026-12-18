@@ -56,6 +56,16 @@ func TestBuildProtocolsEmpty(t *testing.T) {
 	}
 }
 
+// 只有虚机 IP、没有任何协议配置时，五种协议都应显示未配置（不能靠 IP 兜底显示 OK）。
+func TestBuildProtocolsIPOnly(t *testing.T) {
+	got := buildProtocols(&store.VM{ID: "vm3", Name: "ip-only", IP: "192.168.1.5"})
+	for _, p := range got {
+		if p.Enabled {
+			t.Fatalf("%s 仅凭虚机 IP 不应算已配置", p.Name)
+		}
+	}
+}
+
 // .rdp 文件必须带分辨率，且 ?full=1 时切换为全屏。
 func TestRDPFileContent(t *testing.T) {
 	body := rdpFileContent("192.168.56.115", 3389, "ubuntu", 1920, 1080, false)
