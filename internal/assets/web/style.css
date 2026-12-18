@@ -330,7 +330,10 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   flex: none;
+  /* 标签+工具按钮过多时允许横向滚动，但不显示滚动条，避免出现一条多余的横条 */
+  scrollbar-width: none;
 }
+.tabbar::-webkit-scrollbar { height: 0; }
 
 .tab {
   display: inline-flex;
@@ -390,6 +393,31 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
 .prop .v { color: var(--text); word-break: break-all; }
 .prop .v.ellipsis1 { word-break: normal; min-width: 0; }
 .prop.head { background: rgba(255, 255, 255, .02); font-weight: 600; color: var(--text-dim); }
+
+/* ---------------- 硬件页 ---------------- */
+
+.hw-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 18px; }
+.hw-field { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.hw-field > span { width: 96px; flex: none; color: var(--text-mute); }
+.hw-field .input { width: 150px; }
+.hw-table { table-layout: fixed; }
+.hw-table td { vertical-align: middle; }
+.hw-table th:last-child, .hw-table td.actions { text-align: right; }
+.hw-table td.actions .btn { margin-right: 0; }
+.hw-table td .input { width: 100%; min-width: 0; }
+.hw-table td .btn { white-space: nowrap; }
+.hw-table tr.hw-removed td { opacity: .55; }
+.hw-table tr.hw-new td { background: rgba(62, 207, 142, .05); }
+.hw-empty { padding: 14px 12px; color: var(--text-mute); font-size: 12px; }
+.hw-addbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 12px; border-top: 1px solid var(--border);
+}
+.hw-foot {
+  display: flex; align-items: center; gap: 8px; justify-content: flex-end;
+  padding: 10px 12px; border-top: 1px solid var(--border);
+}
+.hw-foot .mute { margin-right: auto; }
 
 .stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
 
@@ -582,8 +610,8 @@ pre.code {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
   gap: 12px;
-  align-items: end;
-  padding: 10px 2px;
+  align-items: center;
+  padding: 8px 2px;
   border-bottom: 1px solid var(--border);
 }
 .conn-name {
@@ -597,8 +625,9 @@ pre.code {
 }
 /* 固定四列：地址 / 端口 / 账号 / 密码，所有协议逐列对齐 */
 .conn-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; min-width: 0; }
-.conn-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--text-mute); min-width: 0; }
-.conn-fields input { height: 28px; padding: 4px 8px; font-size: 12.5px; width: 100%; min-width: 0; box-sizing: border-box; }
+.conn-fields label { display: flex; flex-direction: row; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-mute); min-width: 0; }
+.conn-fields label span { flex: 0 0 auto; white-space: nowrap; }
+.conn-fields input { flex: 1 1 auto; height: 28px; padding: 4px 8px; font-size: 12.5px; width: 100%; min-width: 0; box-sizing: border-box; }
 
 .proto { border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; background: #1b1d22; }
 .proto-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }

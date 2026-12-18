@@ -130,6 +130,7 @@ type VM struct {
 	Template   bool      `json:"template,omitempty"`
 	Disks      []string  `json:"disks,omitempty"`    // 磁盘文件路径（不含光驱）
 	Networks   []string  `json:"networks,omitempty"` // 挂载的网桥设备名或 libvirt 网络名
+	NICs       []NIC     `json:"nics,omitempty"`     // 网卡明细：型号 / MAC / 网桥
 	QGA        bool      `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
 	QGARunning bool      `json:"qga_running"`        // guest 内 agent 是否真的在运行（guest-ping 通）
 	HostDevs   []HostDev `json:"hostdevs,omitempty"` // 直通给虚机的宿主机设备（PCI 显卡等）
@@ -143,6 +144,15 @@ type HostDev struct {
 	DeviceID string `json:"device_id,omitempty"` // 设备 ID，例如 2684
 	Name     string `json:"name,omitempty"`      // 型号，例如 NVIDIA GeForce RTX 4090
 	Driver   string `json:"driver,omitempty"`    // 使用的驱动，例如 vfio-pci
+}
+
+// NIC 是虚机的一块网卡（前端硬件页的网卡条目）。
+type NIC struct {
+	Model  string `json:"model,omitempty"`  // virtio / e1000 / rtl8139 / vmxnet3
+	MAC    string `json:"mac,omitempty"`    // 网卡 MAC，新增时留空由平台生成
+	Bridge string `json:"bridge,omitempty"` // 网桥设备名或 libvirt 网络名
+	Type   string `json:"type,omitempty"`   // bridge / network（libvirt 接口类型，PVE 不用）
+	Target string `json:"target,omitempty"` // 宿主侧接口名（运行中才有，例如 vnet3）
 }
 
 // Iface 是宿主机上的一个网络接口（网桥、物理网卡、vlan、vnet 等）。
@@ -250,6 +260,12 @@ type VMActionResp struct {
 	State    string `json:"state"`
 }
 
+// DiskAdd 描述要新增的一块磁盘。
+type DiskAdd struct {
+	Path   string `json:"path,omitempty"`    // 磁盘文件路径；留空由 agent 在存储目录里生成
+	SizeGB int64  `json:"size_gb,omitempty"` // 新建磁盘大小（GB）；文件已存在时忽略
+}
+
 // VMHardware 请求修改虚机硬件配置（需彻底关机，重新开机后生效）。
 type VMHardware struct {
 	Name     string   `json:"name"`
@@ -257,6 +273,17 @@ type VMHardware struct {
 	VCPUs    int      `json:"vcpus"`
 	MemoryMB int64    `json:"memory_mb"`
 	Disks    []string `json:"disks,omitempty"` // 与当前磁盘顺序一致的新路径，空串表示保持原样
+	// DisksAdd 新增磁盘；DisksRemove 摘除磁盘（按当前磁盘路径 / PVE 卷标识匹配）。
+	DisksAdd    []DiskAdd `json:"disks_add,omitempty"`
+	DisksRemove []string  `json:"disks_remove,omitempty"`
+	// RemoveDiskFiles 摘除磁盘时同时删除底层磁盘文件。
+	RemoveDiskFiles []string `json:"remove_disk_files,omitempty"`
+	// HostDevs 是期望的直通设备完整列表；nil 表示不修改。
+	HostDevs []HostDev `json:"hostdevs,omitempty"`
+	// NICs 是期望的网卡完整列表；nil 表示不修改。
+	NICs []NIC `json:"nics,omitempty"`
+	// Storage 是 PVE 新增磁盘使用的存储（例如 local-lvm），留空沿用现有磁盘的存储。
+	Storage string `json:"storage,omitempty"`
 }
 
 // VMHardwareResp 是硬件修改结果。

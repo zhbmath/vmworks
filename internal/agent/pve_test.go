@@ -1,6 +1,10 @@
 package agent
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/zhbmath/vmworks/internal/protocol"
+)
 
 const qmListSample = `      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID
        100 ubuntu2204           running        2048             32.00 4242
@@ -90,8 +94,8 @@ func TestPVEHostDevs(t *testing.T) {
 	if devs[2].Address != "gpu-4090" {
 		t.Fatalf("mapping= 写法应保留映射名: %+v", devs[2])
 	}
-	if devs[3].VendorID != "10de:2684" {
-		t.Fatalf("vendor:device 写法应放入 VendorID: %+v", devs[3])
+	if devs[3].VendorID != "10de" || devs[3].DeviceID != "2684" {
+		t.Fatalf("vendor:device 写法应拆成 VendorID / DeviceID: %+v", devs[3])
 	}
 }
 
@@ -197,5 +201,58 @@ func TestParseOSInfoBareObject(t *testing.T) {
 	wrapped := `{"return":{"id":"mswindows","name":"Microsoft Windows","pretty-name":"Windows 11 Pro","version-id":"10.0"}}`
 	if info, family := parseOSInfo(wrapped); info != "Windows 11 Pro" || family != "windows" {
 		t.Fatalf("return 包装解析错误: %q / %q", info, family)
+	}
+}
+
+// netN 解析：型号 / MAC / 网桥。
+func TestPVENICs(t *testing.T) {
+	cfg := map[string]string{
+		"net0": "virtio=BC:24:11:AA:BB:01,bridge=vmbr0,firewall=1",
+		"net1": "e1000=BC:24:11:AA:BB:02,bridge=vmbr1",
+	}
+	nics := pveNICs(cfg)
+	if len(nics) != 2 {
+		t.Fatalf("应解析出 2 块网卡: %+v", nics)
+	}
+	if nics[0].Model != "virtio" || nics[0].MAC != "bc:24:11:aa:bb:01" || nics[0].Bridge != "vmbr0" {
+		t.Fatalf("net0 解析错误: %+v", nics[0])
+	}
+	if nics[1].Model != "e1000" || nics[1].Bridge != "vmbr1" {
+		t.Fatalf("net1 解析错误: %+v", nics[1])
+	}
+}
+
+// 磁盘 / 直通 / 网卡的增删参数生成。
+func TestPVEHardwareHelpers(t *testing.T) {
+	cfg := map[string]string{
+		"scsi0": "local-lvm:vm-100-disk-0,size=32G",
+		"net0":  "virtio=BC:24:11:AA:BB:01,bridge=vmbr0",
+	}
+	dk, volid := pveDiskEntryFor(cfg, "local-lvm:vm-100-disk-0")
+	if dk.key != "scsi0" || volid != "local-lvm:vm-100-disk-0" {
+		t.Fatalf("按卷 ID 查找磁盘错误: %+v %q", dk, volid)
+	}
+	if got := pveDiskStorage(cfg); got != "local-lvm" {
+		t.Fatalf("存储名应为 local-lvm，实际 %q", got)
+	}
+	if got := pveNextDiskKey(cfg); got != "scsi1" {
+		t.Fatalf("下一块磁盘槽位应为 scsi1，实际 %q", got)
+	}
+	if got := pveNextNetKey(cfg); got != "net1" {
+		t.Fatalf("下一块网卡槽位应为 net1，实际 %q", got)
+	}
+	arg, err := pveHostDevArg(protocol.HostDev{Address: "0000:3b:00.0"})
+	if err != nil || arg != "0000:3b:00.0,pcie=1" {
+		t.Fatalf("直通参数生成错误: %q %v", arg, err)
+	}
+	if _, err := pveHostDevArg(protocol.HostDev{}); err == nil {
+		t.Fatal("缺少地址时应报错")
+	}
+	netArg, err := pveNetArg(protocol.NIC{MAC: "BC:24:11:AA:BB:01", Bridge: "vmbr0"})
+	if err != nil || netArg != "virtio=bc:24:11:aa:bb:01,bridge=vmbr0" {
+		t.Fatalf("网卡参数生成错误: %q %v", netArg, err)
+	}
+	if _, err := pveNetArg(protocol.NIC{}); err == nil {
+		t.Fatal("缺少网桥时应报错")
 	}
 }

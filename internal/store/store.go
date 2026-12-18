@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS vms (
 	qga_running  INTEGER NOT NULL DEFAULT 0,
 	disks        TEXT NOT NULL DEFAULT '',
 	hostdevs     TEXT NOT NULL DEFAULT '',
+	nics         TEXT NOT NULL DEFAULT '',
 	updated_at   INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vms_node_name ON vms(node_id, name);
@@ -216,6 +217,7 @@ type VM struct {
 	QGARunning   bool               `json:"qga_running"`
 	Disks        []string           `json:"disks"`
 	HostDevs     []protocol.HostDev `json:"hostdevs"`
+	NICs         []protocol.NIC     `json:"nics"`
 	Notes        string             `json:"notes"`
 	UpdatedAt    int64              `json:"updated_at"`
 }
@@ -291,6 +293,7 @@ func migrate(db *sql.DB) error {
 		{"qga_running", "INTEGER NOT NULL DEFAULT 0"},
 		{"disks", "TEXT NOT NULL DEFAULT ''"},
 		{"hostdevs", "TEXT NOT NULL DEFAULT ''"},
+		{"nics", "TEXT NOT NULL DEFAULT ''"},
 		{"template", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range cols {
@@ -566,18 +569,18 @@ const vmColumns = `id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port
 	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,
 	ssh_host,ssh_password,vnc_user,vnc_host,vnc_password,spice_user,spice_host,spice_password,
 	rdp_host,rdp_user,rdp_password,rustdesk_host,rustdesk_port,rustdesk_password,
-	qga,qga_running,disks,hostdevs,notes,updated_at`
+	qga,qga_running,disks,hostdevs,nics,notes,updated_at`
 
 func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	v := &VM{}
 	var autostart, template, qga, qgaRunning int
-	var disks, hostdevs string
+	var disks, hostdevs, nics string
 	err := sc.Scan(&v.ID, &v.NodeID, &v.Name, &v.UUID, &v.ExtID, &v.State, &v.VCPUs, &v.MemoryMB, &v.IP,
 		&v.VNCPort, &v.OS, &autostart, &template, &v.SSHUser, &v.SSHPort, &v.RDPPort, &v.SpicePort,
 		&v.RustdeskID, &v.SSHHost, &v.SSHPass, &v.VNCUser, &v.VNCHost, &v.VNCPass,
 		&v.SpiceUser, &v.SpiceHost, &v.SpicePass,
 		&v.RDPHost, &v.RDPUser, &v.RDPPass, &v.RustdeskHost, &v.RustdeskPort, &v.RustdeskPass,
-		&qga, &qgaRunning, &disks, &hostdevs, &v.Notes, &v.UpdatedAt)
+		&qga, &qgaRunning, &disks, &hostdevs, &nics, &v.Notes, &v.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -587,6 +590,7 @@ func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	v.QGARunning = qgaRunning != 0
 	v.Disks = decodeStrings(disks)
 	v.HostDevs = decodeHostDevs(hostdevs)
+	v.NICs = decodeNICs(nics)
 	return v, nil
 }
 
@@ -603,8 +607,8 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 	for _, v := range vms {
 		id := VMID(nodeID, v.Name)
 		keep[id] = true
-		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,template,qga,qga_running,disks,hostdevs,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,template,qga,qga_running,disks,hostdevs,nics,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET
 				uuid=excluded.uuid, ext_id=excluded.ext_id, state=excluded.state, vcpus=excluded.vcpus,
 				memory_mb=excluded.memory_mb,
@@ -615,11 +619,11 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 				os=CASE WHEN vms.os='' THEN excluded.os ELSE vms.os END,
 				autostart=excluded.autostart, template=excluded.template,
 				qga=excluded.qga, qga_running=excluded.qga_running,
-				disks=excluded.disks, hostdevs=excluded.hostdevs,
+				disks=excluded.disks, hostdevs=excluded.hostdevs, nics=excluded.nics,
 				updated_at=excluded.updated_at`,
 			id, nodeID, v.Name, v.UUID, v.ExtID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS,
 			boolInt(v.Autostart), boolInt(v.Template), boolInt(v.QGA), boolInt(v.QGARunning), encodeStrings(v.Disks),
-			encodeHostDevs(v.HostDevs), ts)
+			encodeHostDevs(v.HostDevs), encodeNICs(v.NICs), ts)
 		if err != nil {
 			return err
 		}
@@ -1009,6 +1013,33 @@ func decodeHostDevs(s string) []protocol.HostDev {
 	}
 	if out == nil {
 		return []protocol.HostDev{}
+	}
+	return out
+}
+
+// encodeNICs 把网卡明细序列化为 JSON。
+func encodeNICs(v []protocol.NIC) string {
+	if len(v) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// decodeNICs 解析库里存的网卡明细 JSON，老版本没有该字段时返回空列表。
+func decodeNICs(s string) []protocol.NIC {
+	if strings.TrimSpace(s) == "" {
+		return []protocol.NIC{}
+	}
+	var out []protocol.NIC
+	if err := json.Unmarshal([]byte(s), &out); err != nil {
+		return []protocol.NIC{}
+	}
+	if out == nil {
+		return []protocol.NIC{}
 	}
 	return out
 }

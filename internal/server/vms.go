@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -141,12 +143,109 @@ func (s *Server) handleVMAction(w http.ResponseWriter, r *http.Request) {
 }
 
 type vmHardwareReq struct {
-	VCPUs    int      `json:"vcpus"`
-	MemoryMB int64    `json:"memory_mb"`
-	Disks    []string `json:"disks"`
+	VCPUs           int                 `json:"vcpus"`
+	MemoryMB        int64               `json:"memory_mb"`
+	Disks           []string            `json:"disks"`
+	DisksAdd        []protocol.DiskAdd  `json:"disks_add"`
+	DisksRemove     []string            `json:"disks_remove"`
+	RemoveDiskFiles []string            `json:"remove_disk_files"`
+	HostDevs        *[]protocol.HostDev `json:"hostdevs"`
+	NICs            *[]protocol.NIC     `json:"nics"`
+	Storage         string              `json:"storage"`
 }
 
-// handleVMHardware 修改虚机硬件配置（vCPU / 内存 / 磁盘路径），彻底关机后开机生效。
+var macAddrRe = regexp.MustCompile(`^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$`)
+
+// validateHardwareReq 校验硬件修改请求，尽量在服务端拦住明显错误的参数。
+func validateHardwareReq(req *vmHardwareReq, isPVE bool) error {
+	if req.VCPUs < 0 {
+		return fmt.Errorf("vCPU 不能为负数")
+	}
+	if req.VCPUs > 256 {
+		return fmt.Errorf("vCPU 不能超过 256")
+	}
+	if req.MemoryMB < 0 {
+		return fmt.Errorf("内存不能为负数")
+	}
+	if req.MemoryMB > 0 && req.MemoryMB < 128 {
+		return fmt.Errorf("内存不能小于 128MB")
+	}
+	if req.MemoryMB > 4*1024*1024 {
+		return fmt.Errorf("内存不能超过 4TB")
+	}
+	for _, p := range req.Disks {
+		if p = strings.TrimSpace(p); p != "" && !path.IsAbs(p) {
+			return fmt.Errorf("磁盘路径必须是绝对路径: %s", p)
+		}
+	}
+	if len(req.DisksAdd) > 8 {
+		return fmt.Errorf("单次最多新增 8 块磁盘")
+	}
+	for _, a := range req.DisksAdd {
+		if p := strings.TrimSpace(a.Path); p != "" && !path.IsAbs(p) {
+			return fmt.Errorf("新增磁盘路径必须是绝对路径: %s", p)
+		}
+		if a.SizeGB < 0 || a.SizeGB > 64*1024 {
+			return fmt.Errorf("磁盘大小不合法: %dGB", a.SizeGB)
+		}
+		if isPVE && a.SizeGB <= 0 {
+			return fmt.Errorf("PVE 节点新增磁盘必须填写磁盘大小")
+		}
+	}
+	if req.HostDevs != nil {
+		if len(*req.HostDevs) > 16 {
+			return fmt.Errorf("单台虚机最多 16 个直通设备")
+		}
+		for _, h := range *req.HostDevs {
+			if strings.TrimSpace(h.Address) == "" && (h.VendorID == "" || h.DeviceID == "") {
+				return fmt.Errorf("直通设备需要填写 PCI 地址或 vendor:device")
+			}
+		}
+	}
+	if req.NICs != nil {
+		if len(*req.NICs) > 8 {
+			return fmt.Errorf("单台虚机最多 8 块网卡")
+		}
+		for _, n := range *req.NICs {
+			if strings.TrimSpace(n.Bridge) == "" {
+				return fmt.Errorf("网卡需要选择网桥")
+			}
+			if mac := strings.TrimSpace(n.MAC); mac != "" && !macAddrRe.MatchString(mac) {
+				return fmt.Errorf("网卡 MAC 格式错误: %s", mac)
+			}
+		}
+	}
+	return nil
+}
+
+// hardwareSummary 生成事件日志里的硬件变更摘要。
+func hardwareSummary(req *vmHardwareReq) string {
+	parts := make([]string, 0, 6)
+	if req.VCPUs > 0 {
+		parts = append(parts, fmt.Sprintf("vCPU %d", req.VCPUs))
+	}
+	if req.MemoryMB > 0 {
+		parts = append(parts, fmt.Sprintf("内存 %dMB", req.MemoryMB))
+	}
+	if len(req.DisksAdd) > 0 {
+		parts = append(parts, fmt.Sprintf("新增磁盘 %d", len(req.DisksAdd)))
+	}
+	if len(req.DisksRemove) > 0 {
+		parts = append(parts, fmt.Sprintf("摘除磁盘 %d", len(req.DisksRemove)))
+	}
+	if req.HostDevs != nil {
+		parts = append(parts, fmt.Sprintf("直通设备 %d", len(*req.HostDevs)))
+	}
+	if req.NICs != nil {
+		parts = append(parts, fmt.Sprintf("网卡 %d", len(*req.NICs)))
+	}
+	if len(parts) == 0 {
+		return "硬件配置"
+	}
+	return strings.Join(parts, " / ")
+}
+
+// handleVMHardware 修改虚机硬件配置（vCPU / 内存 / 磁盘 / 网卡 / 直通设备），彻底关机后开机生效。
 func (s *Server) handleVMHardware(w http.ResponseWriter, r *http.Request) {
 	vm, node, err := s.loadVM(r.PathValue("id"))
 	if err != nil {
@@ -162,16 +261,18 @@ func (s *Server) handleVMHardware(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求格式错误")
 		return
 	}
-	if req.VCPUs <= 0 && req.MemoryMB <= 0 && len(req.Disks) == 0 {
+	if req.VCPUs == 0 && req.MemoryMB == 0 && len(req.Disks) == 0 && len(req.DisksAdd) == 0 &&
+		len(req.DisksRemove) == 0 && req.HostDevs == nil && req.NICs == nil {
 		writeErr(w, http.StatusBadRequest, "没有需要修改的硬件项")
-		return
-	}
-	if req.VCPUs < 0 || req.MemoryMB < 0 {
-		writeErr(w, http.StatusBadRequest, "vCPU / 内存必须为正数")
 		return
 	}
 	if strings.EqualFold(vm.State, "running") {
 		writeErr(w, http.StatusConflict, "虚机正在运行，请先彻底关机再修改硬件")
+		return
+	}
+	isPVE := strings.EqualFold(node.Hypervisor, "pve")
+	if err := validateHardwareReq(&req, isPVE); err != nil {
+		writeErr(w, http.StatusBadRequest, "%v", err)
 		return
 	}
 	c, ok := s.h.Get(node.ID)
@@ -179,11 +280,20 @@ func (s *Server) handleVMHardware(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "节点离线，无法修改硬件")
 		return
 	}
+	hw := protocol.VMHardware{
+		Name: vm.Name, ID: vm.ExtID, VCPUs: req.VCPUs, MemoryMB: req.MemoryMB, Disks: req.Disks,
+		DisksAdd: req.DisksAdd, DisksRemove: req.DisksRemove, RemoveDiskFiles: req.RemoveDiskFiles,
+		Storage: req.Storage,
+	}
+	if req.HostDevs != nil {
+		hw.HostDevs = *req.HostDevs
+	}
+	if req.NICs != nil {
+		hw.NICs = *req.NICs
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 150*time.Second)
 	defer cancel()
-	frame, err := c.Call(ctx, protocol.TypeVMHardware, protocol.VMHardware{
-		Name: vm.Name, ID: vm.ExtID, VCPUs: req.VCPUs, MemoryMB: req.MemoryMB, Disks: req.Disks,
-	}, 140*time.Second)
+	frame, err := c.Call(ctx, protocol.TypeVMHardware, hw, 140*time.Second)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "修改失败: %v", err)
 		return
@@ -198,7 +308,7 @@ func (s *Server) handleVMHardware(w http.ResponseWriter, r *http.Request) {
 		level = "warn"
 	}
 	s.st.AddEvent(level, "vm.hardware", node.ID, vm.ID,
-		fmt.Sprintf("%s 修改 %s 硬件: vCPU %d / 内存 %dMB (exit %d)", s.clientName(r), vm.Name, req.VCPUs, req.MemoryMB, resp.ExitCode))
+		fmt.Sprintf("%s 修改 %s 硬件: %s (exit %d)", s.clientName(r), vm.Name, hardwareSummary(&req), resp.ExitCode))
 	writeOK(w, resp)
 }
 

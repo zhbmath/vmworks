@@ -250,3 +250,102 @@ func TestPatchDomainHardware(t *testing.T) {
 		t.Error("光驱不属于 device='disk'，不应被替换")
 	}
 }
+
+// 磁盘增删：摘除指定路径、追加新盘并使用空闲的 vdX。
+func TestPatchDomainHardwareDisksAddRemove(t *testing.T) {
+	out, err := patchDomainHardware(hwDomainSample, protocol.VMHardware{
+		DisksRemove: []string{"/vms/u2204-data.qcow2"},
+		DisksAdd:    []protocol.DiskAdd{{Path: "/vms/extra.qcow2", SizeGB: 10}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "/vms/u2204-data.qcow2") {
+		t.Error("指定的磁盘应被摘除")
+	}
+	if !strings.Contains(out, "<source file='/vms/extra.qcow2'/>") {
+		t.Error("新增磁盘未写入 XML")
+	}
+	if !strings.Contains(out, "<target dev='vdb' bus='virtio'/>") {
+		t.Errorf("新增磁盘应使用空闲的 vdb 槽位:\n%s", out)
+	}
+	if !strings.Contains(out, "<source file='/vms/u2204-base04.qcow2'/>") {
+		t.Error("未指定的磁盘不应被改动")
+	}
+	// 摘除不存在的磁盘应报错，而不是静默成功
+	if _, err := patchDomainHardware(hwDomainSample, protocol.VMHardware{DisksRemove: []string{"/vms/nope.qcow2"}}); err == nil {
+		t.Error("摘除不存在的磁盘应返回错误")
+	}
+}
+
+// 直通设备：按 PCI 地址匹配保留，缺失的追加，多余的删除。
+func TestPatchDomainHardwareHostDevs(t *testing.T) {
+	xmlText := `<domain><name>gpu-01</name><devices>
+	  <hostdev mode='subsystem' type='pci' managed='yes'>
+	    <source><address domain='0x0000' bus='0x3b' slot='0x00' function='0x0'/></source>
+	  </hostdev>
+	  <hostdev mode='subsystem' type='pci' managed='yes'>
+	    <source><address domain='0x0000' bus='0x3c' slot='0x00' function='0x0'/></source>
+	  </hostdev>
+	</devices></domain>`
+	out, err := patchDomainHardware(xmlText, protocol.VMHardware{
+		HostDevs: []protocol.HostDev{
+			{Type: "pci", Address: "3b:00.0"},
+			{Type: "pci", Address: "0000:5e:00.0"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "bus='0x3b'") {
+		t.Error("期望保留的设备被误删")
+	}
+	if strings.Contains(out, "bus='0x3c'") {
+		t.Error("不在期望列表里的设备应被删除")
+	}
+	if !strings.Contains(out, "bus='0x5e'") {
+		t.Error("新增设备未写入 XML")
+	}
+	// 空列表表示全部卸载
+	out, err = patchDomainHardware(xmlText, protocol.VMHardware{HostDevs: []protocol.HostDev{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "<hostdev") {
+		t.Error("空列表应卸载全部直通设备")
+	}
+}
+
+// 网卡：按 MAC 保留并改网桥，缺失的删除，MAC 为空的追加。
+func TestPatchDomainHardwareNICs(t *testing.T) {
+	xmlText := `<domain><name>web-01</name><devices>
+	  <interface type='bridge'>
+	    <mac address='52:54:00:aa:bb:01'/>
+	    <source bridge='vmbr0'/>
+	    <model type='virtio'/>
+	  </interface>
+	  <interface type='bridge'>
+	    <mac address='52:54:00:aa:bb:02'/>
+	    <source bridge='vmbr1'/>
+	    <model type='virtio'/>
+	  </interface>
+	</devices></domain>`
+	out, err := patchDomainHardware(xmlText, protocol.VMHardware{
+		NICs: []protocol.NIC{
+			{MAC: "52:54:00:aa:bb:01", Bridge: "vmbr9", Model: "e1000"},
+			{Bridge: "vmbr2", Model: "virtio"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "bridge='vmbr9'") || !strings.Contains(out, "<model type='e1000'/>") {
+		t.Errorf("已有网卡的网桥 / 型号未更新:\n%s", out)
+	}
+	if strings.Contains(out, "vmbr1") {
+		t.Error("不在期望列表里的网卡应被删除")
+	}
+	if !strings.Contains(out, "bridge='vmbr2'") {
+		t.Error("新增网卡未写入 XML")
+	}
+}

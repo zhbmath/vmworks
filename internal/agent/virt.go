@@ -39,11 +39,17 @@ type domIfaceXML struct {
 	MAC  struct {
 		Address string `xml:"address,attr"`
 	} `xml:"mac"`
+	Model struct {
+		Type string `xml:"type,attr"`
+	} `xml:"model"`
 	Source struct {
 		Bridge  string `xml:"bridge,attr"`
 		Network string `xml:"network,attr"`
 		Dev     string `xml:"dev,attr"`
 	} `xml:"source"`
+	Target struct {
+		Dev string `xml:"dev,attr"`
+	} `xml:"target"`
 }
 
 type domChannelXML struct {
@@ -126,6 +132,29 @@ func (d *domainXML) networks() []string {
 		case it.Source.Network != "":
 			out = append(out, it.Source.Network)
 		}
+	}
+	return out
+}
+
+// nics 返回虚机网卡明细：型号 / MAC / 网桥 / 宿主侧接口名。
+func (d *domainXML) nics() []protocol.NIC {
+	out := make([]protocol.NIC, 0, len(d.Ifaces))
+	for _, it := range d.Ifaces {
+		bridge := it.Source.Bridge
+		if bridge == "" {
+			bridge = it.Source.Network
+		}
+		model := it.Model.Type
+		if model == "" {
+			model = "virtio"
+		}
+		out = append(out, protocol.NIC{
+			Model:  model,
+			MAC:    strings.ToLower(strings.TrimSpace(it.MAC.Address)),
+			Bridge: bridge,
+			Type:   it.Type,
+			Target: it.Target.Dev,
+		})
 	}
 	return out
 }
@@ -232,7 +261,7 @@ func pciDevices(ctx context.Context) map[string]pciInfo {
 	return out
 }
 
-// setVMHardware 修改 libvirt 虚机的 vCPU / 内存 / 磁盘路径：改 XML 后重新 define，需关机状态。
+// setVMHardware 修改 libvirt 虚机的 vCPU / 内存 / 磁盘 / 网卡 / 直通设备：改 XML 后重新 define，需关机状态。
 func setVMHardware(ctx context.Context, req protocol.VMHardware) protocol.VMHardwareResp {
 	if strings.TrimSpace(req.Name) == "" {
 		return protocol.VMHardwareResp{ExitCode: 1, Output: "虚机名不能为空"}
@@ -246,39 +275,148 @@ func setVMHardware(ctx context.Context, req protocol.VMHardware) protocol.VMHard
 	if err != nil {
 		return protocol.VMHardwareResp{ExitCode: 1, Output: "读取虚机 XML 失败: " + err.Error()}
 	}
-	patched, err := patchDomainHardware(xmlText, req)
+	// 新增磁盘先落盘，再改 XML，避免 define 成功但磁盘文件不存在
+	adds, created, err := prepareNewDisks(cctx, req.Name, xmlText, req.DisksAdd)
 	if err != nil {
 		return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
 	}
+	req.DisksAdd = adds
+	patched, err := patchDomainHardware(xmlText, req)
+	if err != nil {
+		removeFiles(created)
+		return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
+	}
 	if patched == xmlText {
+		removeFiles(created)
 		return protocol.VMHardwareResp{ExitCode: 0, Output: "没有需要修改的硬件项"}
 	}
 	tmp, err := os.CreateTemp("", "vmworks-hw-*.xml")
 	if err != nil {
+		removeFiles(created)
 		return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.WriteString(patched); err != nil {
 		tmp.Close()
+		removeFiles(created)
 		return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
 	}
 	tmp.Close()
 	out, err := runVirsh(cctx, "define", tmp.Name())
 	if err != nil {
+		removeFiles(created)
 		return protocol.VMHardwareResp{ExitCode: 1, Output: strings.TrimSpace(out + "\n" + err.Error())}
 	}
-	return protocol.VMHardwareResp{ExitCode: 0, Output: strings.TrimSpace(out)}
+	msg := strings.TrimSpace(out)
+	// 定义成功后再删磁盘文件，避免 XML 回滚后文件已被删掉
+	if removed := removeDiskFiles(req.RemoveDiskFiles); len(removed) > 0 {
+		msg += "\n已删除磁盘文件: " + strings.Join(removed, ", ")
+	}
+	return protocol.VMHardwareResp{ExitCode: 0, Output: msg}
+}
+
+// prepareNewDisks 为新增磁盘生成路径并创建 qcow2 文件（已存在则直接复用），
+// 同时返回本次新建的文件，便于后续失败时清理。
+func prepareNewDisks(ctx context.Context, vmName, xmlText string, adds []protocol.DiskAdd) ([]protocol.DiskAdd, []string, error) {
+	if len(adds) == 0 {
+		return nil, nil, nil
+	}
+	d, err := parseDomainXML(xmlText)
+	if err != nil {
+		return nil, nil, err
+	}
+	existing := d.disks()
+	dir := defaultVMDir()
+	if len(existing) > 0 {
+		dir = filepath.Dir(existing[0])
+	}
+	used := make(map[string]bool, len(existing))
+	for _, p := range existing {
+		used[filepath.Clean(p)] = true
+	}
+	out := make([]protocol.DiskAdd, 0, len(adds))
+	created := make([]string, 0, len(adds))
+	for i, a := range adds {
+		p := strings.TrimSpace(a.Path)
+		if p == "" {
+			for n := len(existing) + i; ; n++ {
+				cand := filepath.Join(dir, fmt.Sprintf("%s-data%d.qcow2", vmName, n))
+				if !used[filepath.Clean(cand)] {
+					p = cand
+					break
+				}
+			}
+		}
+		if !filepath.IsAbs(p) {
+			return nil, created, fmt.Errorf("新增磁盘路径必须是绝对路径: %s", p)
+		}
+		used[filepath.Clean(p)] = true
+		if _, err := os.Stat(p); os.IsNotExist(err) {
+			if a.SizeGB <= 0 {
+				return nil, created, fmt.Errorf("磁盘 %s 不存在，请先填写磁盘大小", p)
+			}
+			if !hasBinary("qemu-img") {
+				return nil, created, fmt.Errorf("节点上没有 qemu-img，无法创建磁盘文件")
+			}
+			octx, cancel := context.WithTimeout(ctx, 120*time.Second)
+			text, cerr := runCmd(octx, 120*time.Second, "qemu-img", "create", "-f", "qcow2", p, fmt.Sprintf("%dG", a.SizeGB))
+			cancel()
+			if cerr != nil {
+				return nil, created, fmt.Errorf("创建磁盘 %s 失败: %v %s", p, cerr, strings.TrimSpace(text))
+			}
+			created = append(created, p)
+		}
+		out = append(out, protocol.DiskAdd{Path: p, SizeGB: a.SizeGB})
+	}
+	return out, created, nil
+}
+
+// removeFiles 删除文件列表（用于回滚本次新建的磁盘）。
+func removeFiles(paths []string) {
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
+}
+
+// removeDiskFiles 删除摘除磁盘的底层文件，返回删除成功的路径。
+func removeDiskFiles(paths []string) []string {
+	removed := make([]string, 0, len(paths))
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if err := os.Remove(p); err == nil {
+			removed = append(removed, p)
+		}
+	}
+	return removed
+}
+
+// defaultVMDir 返回新建磁盘的默认目录。
+func defaultVMDir() string {
+	if _, err := os.Stat("/vms"); err == nil {
+		return "/vms"
+	}
+	return "/var/lib/libvirt/images"
 }
 
 var (
-	reVCPU    = regexp.MustCompile(`(?s)(<vcpu[^>]*>)\s*\d+\s*(</vcpu>)`)
-	reMemory  = regexp.MustCompile(`(?s)(<memory[^>]*unit='KiB'[^>]*>)\s*\d+\s*(</memory>)`)
-	reCurMem  = regexp.MustCompile(`(?s)(<currentMemory[^>]*unit='KiB'[^>]*>)\s*\d+\s*(</currentMemory>)`)
-	reDiskBlk = regexp.MustCompile(`(?s)<disk\b[^>]*device=['"]disk['"][^>]*>.*?</disk>`)
-	reDiskSrc = regexp.MustCompile(`(<source\s+file=['"])[^'"]+(['"])`)
+	reVCPU        = regexp.MustCompile(`(?s)(<vcpu[^>]*>)\s*\d+\s*(</vcpu>)`)
+	reMemory      = regexp.MustCompile(`(?s)(<memory[^>]*unit='KiB'[^>]*>)\s*\d+\s*(</memory>)`)
+	reCurMem      = regexp.MustCompile(`(?s)(<currentMemory[^>]*unit='KiB'[^>]*>)\s*\d+\s*(</currentMemory>)`)
+	reDiskBlk     = regexp.MustCompile(`(?s)<disk\b[^>]*device=['"]disk['"][^>]*>.*?</disk>`)
+	reDiskSrc     = regexp.MustCompile(`(<source\s+file=['"])[^'"]+(['"])`)
+	reDiskSrcPath = regexp.MustCompile(`<source\s+file=['"]([^'"]+)['"]`)
+	reDiskDev     = regexp.MustCompile(`target\s+dev=['"]([A-Za-z0-9]+)['"]`)
+	reHostdevBlk  = regexp.MustCompile(`(?s)<hostdev\b[^>]*>.*?</hostdev>`)
+	reIfaceBlk    = regexp.MustCompile(`(?s)<interface\b[^>]*>.*?</interface>`)
+	reSrcBridge   = regexp.MustCompile(`(<source\s+bridge=['"])[^'"]*(['"])`)
+	reSrcNetwork  = regexp.MustCompile(`(<source\s+network=['"])[^'"]*(['"])`)
+	reModelType   = regexp.MustCompile(`(<model\s+type=['"])[^'"]*(['"])`)
 )
 
-// patchDomainHardware 按需替换 XML 里的 vcpu / memory / 磁盘路径，返回新 XML。
+// patchDomainHardware 按需替换 XML 里的 vcpu / memory / 磁盘路径，并增删磁盘、网卡、直通设备。
 func patchDomainHardware(xmlText string, req protocol.VMHardware) (string, error) {
 	out := xmlText
 	if req.VCPUs > 0 {
@@ -313,7 +451,7 @@ func patchDomainHardware(xmlText string, req protocol.VMHardware) (string, error
 					if !reDiskSrc.MatchString(block) {
 						return "", fmt.Errorf("第 %d 块磁盘没有 source file，无法修改路径", i+1)
 					}
-					block = reDiskSrc.ReplaceAllString(block, "${1}"+paths[i]+"${2}")
+					block = replaceAttrValue(block, reDiskSrc, paths[i])
 				}
 				b.WriteString(block)
 				last = span[1]
@@ -322,7 +460,350 @@ func patchDomainHardware(xmlText string, req protocol.VMHardware) (string, error
 			out = b.String()
 		}
 	}
+	var err error
+	if out, err = removeDiskBlocks(out, req.DisksRemove); err != nil {
+		return "", err
+	}
+	if out, err = addDiskBlocks(out, req.DisksAdd); err != nil {
+		return "", err
+	}
+	if out, err = syncHostDevs(out, req.HostDevs); err != nil {
+		return "", err
+	}
+	if out, err = syncNICs(out, req.NICs); err != nil {
+		return "", err
+	}
 	return out, nil
+}
+
+// removeDiskBlocks 从 XML 里摘除指定路径的磁盘（只处理 device='disk'，不动光驱）。
+func removeDiskBlocks(xmlText string, paths []string) (string, error) {
+	drop := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		if p = strings.TrimSpace(p); p != "" {
+			drop[filepath.Clean(p)] = true
+		}
+	}
+	if len(drop) == 0 {
+		return xmlText, nil
+	}
+	removed := 0
+	out := reDiskBlk.ReplaceAllStringFunc(xmlText, func(block string) string {
+		m := reDiskSrcPath.FindStringSubmatch(block)
+		if len(m) < 2 || !drop[filepath.Clean(m[1])] {
+			return block
+		}
+		removed++
+		return ""
+	})
+	if removed == 0 {
+		return "", fmt.Errorf("没有找到要摘除的磁盘")
+	}
+	return out, nil
+}
+
+// addDiskBlocks 把新增磁盘追加到 <devices> 里，target 自动选空闲的 vdX。
+func addDiskBlocks(xmlText string, adds []protocol.DiskAdd) (string, error) {
+	if len(adds) == 0 {
+		return xmlText, nil
+	}
+	if !strings.Contains(xmlText, "</devices>") {
+		return "", fmt.Errorf("虚机 XML 中没有 <devices> 节点，无法新增磁盘")
+	}
+	used := make(map[string]bool, 8)
+	for _, m := range reDiskDev.FindAllStringSubmatch(xmlText, -1) {
+		if len(m) > 1 {
+			used[strings.ToLower(m[1])] = true
+		}
+	}
+	var b strings.Builder
+	for _, a := range adds {
+		dev := nextFreeDev(used, "vd")
+		if dev == "" {
+			return "", fmt.Errorf("磁盘槽位已用尽，无法新增磁盘")
+		}
+		used[dev] = true
+		b.WriteString(fmt.Sprintf("\n    <disk type='file' device='disk'>\n      <driver name='qemu' type='qcow2'/>\n      <source file='%s'/>\n      <target dev='%s' bus='virtio'/>\n    </disk>", xmlAttr(a.Path), dev))
+	}
+	return strings.Replace(xmlText, "</devices>", b.String()+"\n  </devices>", 1), nil
+}
+
+// nextFreeDev 返回前缀下第一个空闲的磁盘设备名（vda / vdb ...）。
+func nextFreeDev(used map[string]bool, prefix string) string {
+	for c := 'a'; c <= 'z'; c++ {
+		dev := prefix + string(c)
+		if !used[dev] {
+			return dev
+		}
+	}
+	return ""
+}
+
+// syncHostDevs 把 XML 里的直通设备同步为期望列表（nil 表示不修改）。
+func syncHostDevs(xmlText string, desired []protocol.HostDev) (string, error) {
+	if desired == nil {
+		return xmlText, nil
+	}
+	want := make(map[string]protocol.HostDev, len(desired))
+	for _, h := range desired {
+		k := hostDevKey(h)
+		if k == "" {
+			return "", fmt.Errorf("直通设备需要填写 PCI 地址或 vendor:device")
+		}
+		want[k] = h
+	}
+	if !strings.Contains(xmlText, "</devices>") && len(desired) > 0 {
+		return "", fmt.Errorf("虚机 XML 中没有 <devices> 节点，无法新增直通设备")
+	}
+	kept := make(map[string]bool, len(desired))
+	out := reHostdevBlk.ReplaceAllStringFunc(xmlText, func(block string) string {
+		k := hostDevBlockKey(block)
+		if k == "" || !validHostDevKey(k) {
+			return block // 解析不出来的设备保持原样，避免误删
+		}
+		if _, ok := want[k]; ok && !kept[k] {
+			kept[k] = true
+			return block
+		}
+		return ""
+	})
+	var add strings.Builder
+	for _, h := range desired {
+		k := hostDevKey(h)
+		if kept[k] {
+			continue
+		}
+		kept[k] = true
+		block, err := hostDevXML(h)
+		if err != nil {
+			return "", err
+		}
+		add.WriteString("\n" + block)
+	}
+	if add.Len() > 0 {
+		out = strings.Replace(out, "</devices>", add.String()+"\n  </devices>", 1)
+	}
+	return out, nil
+}
+
+// validHostDevKey 过滤无法匹配的空键。
+func validHostDevKey(k string) bool {
+	return k != "" && k != "pci:" && k != "vend:"
+}
+
+// hostDevBlockKey 解析 XML 里单个 <hostdev> 块的匹配键。
+func hostDevBlockKey(block string) string {
+	var h domHostdevXML
+	if err := xml.Unmarshal([]byte(block), &h); err != nil {
+		return ""
+	}
+	return hostDevKey(protocol.HostDev{
+		Type:     h.Type,
+		Address:  pciAddress(h.Source.Address.Domain, h.Source.Address.Bus, h.Source.Address.Slot, h.Source.Address.Function),
+		VendorID: normPCIHint(h.Source.Vendor.ID),
+		DeviceID: normPCIHint(h.Source.Product.ID),
+	})
+}
+
+// hostDevKey 返回直通设备的匹配键：优先 PCI 地址，其次 vendor:device。
+func hostDevKey(h protocol.HostDev) string {
+	if addr := normalizeHostDevAddr(h.Address); addr != "" {
+		if isVendorDevice(addr) {
+			return "vend:" + strings.ToLower(addr)
+		}
+		return "pci:" + addr
+	}
+	v, d := normPCIHint(h.VendorID), normPCIHint(h.DeviceID)
+	if v == "" {
+		return ""
+	}
+	if isVendorDevice(v) && d == "" { // 兼容把 10de:2684 整体放在 VendorID 的老数据
+		return "vend:" + v
+	}
+	if d == "" {
+		return ""
+	}
+	return "vend:" + v + ":" + d
+}
+
+// normalizeHostDevAddr 把 3b:00、0000:3b:00 这类写法补成 0000:3b:00.0。
+func normalizeHostDevAddr(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return ""
+	}
+	if isVendorDevice(s) {
+		return s
+	}
+	parts := strings.Split(s, ":")
+	switch len(parts) {
+	case 2: // bus:slot[.fn]
+		s = "0000:" + s
+	case 3: // domain:bus:slot[.fn]
+	default:
+		return s
+	}
+	if !strings.Contains(s, ".") {
+		s += ".0"
+	}
+	return s
+}
+
+// hostDevXML 生成一个 <hostdev> 直通设备定义。
+func hostDevXML(h protocol.HostDev) (string, error) {
+	typ := strings.TrimSpace(h.Type)
+	if typ == "" {
+		typ = "pci"
+	}
+	addr := normalizeHostDevAddr(h.Address)
+	if addr != "" && !isVendorDevice(addr) {
+		parts := strings.Split(strings.TrimPrefix(addr, "0000:"), ":")
+		if len(parts) != 2 {
+			return "", fmt.Errorf("PCI 地址格式错误: %s", h.Address)
+		}
+		bus, err1 := strconv.ParseUint(parts[0], 16, 8)
+		slotFn := strings.SplitN(parts[1], ".", 2)
+		slot, err2 := strconv.ParseUint(slotFn[0], 16, 8)
+		fn := uint64(0)
+		if len(slotFn) == 2 {
+			var err3 error
+			fn, err3 = strconv.ParseUint(slotFn[1], 16, 8)
+			if err3 != nil {
+				return "", fmt.Errorf("PCI 地址格式错误: %s", h.Address)
+			}
+		}
+		if err1 != nil || err2 != nil {
+			return "", fmt.Errorf("PCI 地址格式错误: %s", h.Address)
+		}
+		return fmt.Sprintf("<hostdev mode='subsystem' type='%s' managed='yes'>\n      <driver name='vfio'/>\n      <source>\n        <address domain='0x0000' bus='0x%02x' slot='0x%02x' function='0x%x'/>\n      </source>\n    </hostdev>", xmlAttr(typ), bus, slot, fn), nil
+	}
+	v, d := normPCIHint(h.VendorID), normPCIHint(h.DeviceID)
+	if isVendorDevice(addr) {
+		v, d = strings.Split(addr, ":")[0], strings.Split(addr, ":")[1]
+	}
+	if v == "" || d == "" {
+		return "", fmt.Errorf("直通设备需要填写 PCI 地址或 vendor:device")
+	}
+	return fmt.Sprintf("<hostdev mode='subsystem' type='%s' managed='yes'>\n      <driver name='vfio'/>\n      <source>\n        <vendor id='0x%s'/>\n        <product id='0x%s'/>\n      </source>\n    </hostdev>", xmlAttr(typ), v, d), nil
+}
+
+// syncNICs 把 XML 里的网卡同步为期望列表（nil 表示不修改）：按 MAC 对齐，
+// 带 MAC 的为已有网卡（改网桥 / 型号），MAC 为空的为新增网卡。
+func syncNICs(xmlText string, desired []protocol.NIC) (string, error) {
+	if desired == nil {
+		return xmlText, nil
+	}
+	d, err := parseDomainXML(xmlText)
+	if err != nil {
+		return "", err
+	}
+	exist := d.nics()
+	want := make(map[string]protocol.NIC, len(desired))
+	for _, n := range desired {
+		if mac := strings.ToLower(strings.TrimSpace(n.MAC)); mac != "" {
+			want[mac] = n
+		}
+	}
+	// 期望列表里一个现有网卡的 MAC 都没有，说明调用方没拿到网卡明细，
+	// 直接按列表重建会把网卡全部删掉，这里拒绝执行。
+	if len(exist) > 0 && len(want) == 0 {
+		return "", fmt.Errorf("没有匹配到现有网卡（MAC），请先刷新节点清单再修改网卡")
+	}
+	blocks := reIfaceBlk.FindAllStringIndex(xmlText, -1)
+	var b strings.Builder
+	last := 0
+	for i, span := range blocks {
+		b.WriteString(xmlText[last:span[0]])
+		block := xmlText[span[0]:span[1]]
+		mac := ""
+		if i < len(exist) {
+			mac = exist[i].MAC
+		}
+		n, keep := want[mac]
+		if mac == "" { // 匹配不上 MAC 的网卡保持原样，避免误删
+			keep = true
+		}
+		if keep {
+			b.WriteString(patchIfaceBlock(block, n))
+		}
+		last = span[1]
+	}
+	b.WriteString(xmlText[last:])
+	out := b.String()
+	var add strings.Builder
+	for _, n := range desired {
+		if strings.TrimSpace(n.MAC) != "" {
+			continue
+		}
+		block, err := nicXML(n)
+		if err != nil {
+			return "", err
+		}
+		add.WriteString("\n" + block)
+	}
+	if add.Len() > 0 {
+		if !strings.Contains(out, "</devices>") {
+			return "", fmt.Errorf("虚机 XML 中没有 <devices> 节点，无法新增网卡")
+		}
+		out = strings.Replace(out, "</devices>", add.String()+"\n  </devices>", 1)
+	}
+	return out, nil
+}
+
+// patchIfaceBlock 修改已有网卡的网桥 / 型号。
+func patchIfaceBlock(block string, n protocol.NIC) string {
+	if bridge := strings.TrimSpace(n.Bridge); bridge != "" {
+		switch {
+		case reSrcNetwork.MatchString(block):
+			block = replaceAttrValue(block, reSrcNetwork, bridge)
+		case reSrcBridge.MatchString(block):
+			block = replaceAttrValue(block, reSrcBridge, bridge)
+		}
+	}
+	if model := strings.TrimSpace(n.Model); model != "" && reModelType.MatchString(block) {
+		block = replaceAttrValue(block, reModelType, model)
+	}
+	return block
+}
+
+// nicXML 生成一块新网卡的定义。
+func nicXML(n protocol.NIC) (string, error) {
+	bridge := strings.TrimSpace(n.Bridge)
+	if bridge == "" {
+		return "", fmt.Errorf("新增网卡需要选择网桥 / 网络")
+	}
+	typ := strings.TrimSpace(n.Type)
+	if typ != "" && typ != "bridge" && typ != "network" {
+		typ = "bridge"
+	}
+	if typ == "" {
+		typ = "bridge"
+	}
+	model := strings.TrimSpace(n.Model)
+	if model == "" {
+		model = "virtio"
+	}
+	src := fmt.Sprintf("bridge='%s'", xmlAttr(bridge))
+	if typ == "network" {
+		src = fmt.Sprintf("network='%s'", xmlAttr(bridge))
+	}
+	return fmt.Sprintf("<interface type='%s'>\n      <source %s/>\n      <model type='%s'/>\n    </interface>", typ, src, xmlAttr(model)), nil
+}
+
+// replaceAttrValue 替换正则第 1 组之后的属性值，避免替换串里的 $ 被当成引用。
+func replaceAttrValue(block string, re *regexp.Regexp, val string) string {
+	return re.ReplaceAllStringFunc(block, func(m string) string {
+		sm := re.FindStringSubmatch(m)
+		if len(sm) < 3 {
+			return m
+		}
+		return sm[1] + xmlAttr(val) + sm[2]
+	})
+}
+
+// xmlAttr 转义 XML 属性值。
+func xmlAttr(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "'", "&apos;", `"`, "&quot;").Replace(s)
 }
 
 // resolveHostDevs 补全直通设备的型号与缺失的 vendor/device id。

@@ -117,22 +117,9 @@ func pveHostDevs(cfg map[string]string) []protocol.HostDev {
 		if err != nil {
 			continue
 		}
-		// 取第一个逗号前的部分：PCI 地址、mapping=xxx 或 vendor/device
-		first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(raw), ",", 2)[0])
-		if first == "" {
+		dev, ok := parsePVEHostDev(raw)
+		if !ok {
 			continue
-		}
-		dev := protocol.HostDev{Type: "pci", Driver: "vfio"}
-		switch {
-		case strings.HasPrefix(first, "mapping="):
-			dev.Address = strings.TrimPrefix(first, "mapping=")
-		case isVendorDevice(first):
-			// 形如 10de:2684 的 vendor:device 直通
-			dev.VendorID = first
-		case strings.Contains(first, ":"):
-			dev.Address = normalizePCIAddr(first)
-		default:
-			dev.Address = first
 		}
 		items = append(items, item{idx: idx, dev: dev})
 	}
@@ -142,6 +129,29 @@ func pveHostDevs(cfg map[string]string) []protocol.HostDev {
 		out = append(out, it.dev)
 	}
 	return out
+}
+
+// parsePVEHostDev 解析单个 hostpciN 的值：PCI 地址、mapping=xxx 或 vendor:device。
+func parsePVEHostDev(raw string) (protocol.HostDev, bool) {
+	first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(raw), ",", 2)[0])
+	if first == "" {
+		return protocol.HostDev{}, false
+	}
+	dev := protocol.HostDev{Type: "pci", Driver: "vfio"}
+	switch {
+	case strings.HasPrefix(first, "mapping="):
+		dev.Address = strings.TrimPrefix(first, "mapping=")
+	case isVendorDevice(first):
+		// 形如 10de:2684 的 vendor:device 直通，拆成厂商 ID 与设备 ID
+		parts := strings.SplitN(first, ":", 2)
+		dev.VendorID = strings.ToLower(parts[0])
+		dev.DeviceID = strings.ToLower(parts[1])
+	case strings.Contains(first, ":"):
+		dev.Address = normalizePCIAddr(first)
+	default:
+		dev.Address = first
+	}
+	return dev, true
 }
 
 // isVendorDevice 判断是否为 `10de:2684` 形式的 PCI vendor:device。
@@ -182,6 +192,8 @@ func pveSetHardware(ctx context.Context, vmid int, req protocol.VMHardware) prot
 	if pveVMState(ctx, vmid) == "running" {
 		return protocol.VMHardwareResp{ExitCode: 1, Output: "虚机正在运行，请先彻底关机再修改硬件"}
 	}
+	cfgText, _ := runPVE(ctx, "qm", "config", strconv.Itoa(vmid))
+	cfg := parseQMConfig(cfgText)
 	args := []string{"set", strconv.Itoa(vmid)}
 	if req.VCPUs > 0 {
 		args = append(args, "--cores", strconv.Itoa(req.VCPUs))
@@ -189,9 +201,9 @@ func pveSetHardware(ctx context.Context, vmid int, req protocol.VMHardware) prot
 	if req.MemoryMB > 0 {
 		args = append(args, "--memory", strconv.FormatInt(req.MemoryMB, 10))
 	}
-	// 磁盘：按当前配置里 scsi/virtio/sata/ide 的序号顺序替换
+	// 磁盘路径：按当前配置里 scsi/virtio/sata/ide 的序号顺序替换
+	keys := pveDiskEntries(cfg)
 	if len(req.Disks) > 0 {
-		keys := pveDiskKeys(ctx, vmid)
 		for i, path := range req.Disks {
 			path = strings.TrimSpace(path)
 			if path == "" || i >= len(keys) {
@@ -201,6 +213,120 @@ func pveSetHardware(ctx context.Context, vmid int, req protocol.VMHardware) prot
 				path = strings.TrimSuffix(keys[i].storage+":", ":") + path
 			}
 			args = append(args, "--"+keys[i].key, path)
+		}
+	}
+	// 摘除磁盘：从配置里删键，需要时再释放底层卷
+	var freeVols []string
+	for _, p := range req.DisksRemove {
+		dk, volid := pveDiskEntryFor(cfg, p)
+		if dk.key == "" {
+			continue
+		}
+		args = append(args, "--delete", dk.key)
+		// 同步删除，避免新增磁盘 / 设备时又选中同一个槽位
+		delete(cfg, dk.key)
+		if containsString(req.RemoveDiskFiles, p) && volid != "" {
+			freeVols = append(freeVols, volid)
+		}
+	}
+	// 新增磁盘：qm set --scsiN <storage>:<size>
+	for _, a := range req.DisksAdd {
+		key := pveNextDiskKey(cfg)
+		if key == "" {
+			return protocol.VMHardwareResp{ExitCode: 1, Output: "磁盘槽位已用尽，无法新增磁盘"}
+		}
+		if a.SizeGB <= 0 {
+			return protocol.VMHardwareResp{ExitCode: 1, Output: "PVE 新增磁盘需要填写磁盘大小（GB）"}
+		}
+		storage := strings.TrimSpace(req.Storage)
+		if storage == "" {
+			storage = pveDiskStorage(cfg)
+		}
+		args = append(args, "--"+key, fmt.Sprintf("%s:%d", storage, a.SizeGB))
+		cfg[key] = fmt.Sprintf("%s:%d", storage, a.SizeGB)
+	}
+	// 直通设备：期望列表与当前配置做差集
+	if req.HostDevs != nil {
+		cur := pveHostDevEntries(cfg)
+		want := make(map[string]bool, len(req.HostDevs))
+		for _, h := range req.HostDevs {
+			k := hostDevKey(h)
+			if k == "" {
+				return protocol.VMHardwareResp{ExitCode: 1, Output: "直通设备需要填写 PCI 地址或 vendor:device"}
+			}
+			want[k] = true
+		}
+		kept := make(map[string]bool, len(cur))
+		for _, it := range cur {
+			k := hostDevKey(it.dev)
+			if want[k] && !kept[k] {
+				kept[k] = true
+				continue
+			}
+			args = append(args, "--delete", it.key)
+			delete(cfg, it.key)
+		}
+		for _, h := range req.HostDevs {
+			k := hostDevKey(h)
+			if kept[k] {
+				continue
+			}
+			kept[k] = true
+			key := pveNextHostDevKey(cfg)
+			if key == "" {
+				return protocol.VMHardwareResp{ExitCode: 1, Output: "直通设备槽位已用尽，无法新增"}
+			}
+			arg, err := pveHostDevArg(h)
+			if err != nil {
+				return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
+			}
+			args = append(args, "--"+key, arg)
+			cfg[key] = arg
+		}
+	}
+	// 网卡：按 MAC 对齐，带 MAC 的改网桥 / 型号，MAC 为空的追加，缺失的删除
+	if req.NICs != nil {
+		cur := pveNetEntries(cfg)
+		wantMAC := make(map[string]protocol.NIC, len(req.NICs))
+		for _, n := range req.NICs {
+			if mac := strings.ToLower(strings.TrimSpace(n.MAC)); mac != "" {
+				wantMAC[mac] = n
+			}
+		}
+		if len(cur) > 0 && len(wantMAC) == 0 {
+			return protocol.VMHardwareResp{ExitCode: 1, Output: "没有匹配到现有网卡（MAC），请先刷新节点清单再修改网卡"}
+		}
+		kept := make(map[string]bool, len(req.NICs))
+		for _, it := range cur {
+			n, ok := wantMAC[it.nic.MAC]
+			if !ok {
+				args = append(args, "--delete", it.key)
+				delete(cfg, it.key)
+				continue
+			}
+			kept[it.nic.MAC] = true
+			arg, err := pveNetArg(n)
+			if err != nil {
+				return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
+			}
+			args = append(args, "--"+it.key, arg)
+			cfg[it.key] = arg
+		}
+		for _, n := range req.NICs {
+			mac := strings.ToLower(strings.TrimSpace(n.MAC))
+			if mac != "" && kept[mac] {
+				continue
+			}
+			key := pveNextNetKey(cfg)
+			if key == "" {
+				return protocol.VMHardwareResp{ExitCode: 1, Output: "网卡槽位已用尽，无法新增网卡"}
+			}
+			arg, err := pveNetArg(n)
+			if err != nil {
+				return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
+			}
+			args = append(args, "--"+key, arg)
+			cfg[key] = arg
 		}
 	}
 	if len(args) == 2 {
@@ -219,22 +345,21 @@ func pveSetHardware(ctx context.Context, vmid int, req protocol.VMHardware) prot
 			msg += "\n" + err.Error()
 		}
 	}
+	// 配置已更新成功后再释放磁盘卷，避免命令失败但卷已被删除
+	if code == 0 {
+		for _, vol := range freeVols {
+			if o, ferr := runPVE(cctx, "pvesm", "free", vol); ferr != nil {
+				msg += "\n释放卷 " + vol + " 失败: " + strings.TrimSpace(o+" "+ferr.Error())
+			} else {
+				msg += "\n已释放磁盘卷: " + vol
+			}
+		}
+	}
 	return protocol.VMHardwareResp{ExitCode: code, Output: msg}
 }
 
-// pveDiskKey 是一块 PVE 磁盘在配置里的键与存储名。
-type pveDiskKey struct {
-	key     string // 例如 scsi0
-	storage string // 例如 local-lvm
-}
-
-// pveDiskKeys 按序号列出虚机的真实磁盘（跳过光驱与 cloudinit）。
-func pveDiskKeys(ctx context.Context, vmid int) []pveDiskKey {
-	out, err := runPVE(ctx, "qm", "config", strconv.Itoa(vmid))
-	if err != nil {
-		return nil
-	}
-	cfg := parseQMConfig(out)
+// pveDiskEntries 从 `qm config` 解析结果里按序号列出真实磁盘（跳过光驱与 cloudinit）。
+func pveDiskEntries(cfg map[string]string) []pveDiskKey {
 	type item struct {
 		idx int
 		dk  pveDiskKey
@@ -256,11 +381,181 @@ func pveDiskKeys(ctx context.Context, vmid int) []pveDiskKey {
 		items = append(items, item{idx: idx, dk: pveDiskKey{key: k, storage: storage}})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].idx < items[j].idx })
-	out2 := make([]pveDiskKey, 0, len(items))
+	out := make([]pveDiskKey, 0, len(items))
 	for _, it := range items {
-		out2 = append(out2, it.dk)
+		out = append(out, it.dk)
 	}
-	return out2
+	return out
+}
+
+// pveDiskEntryFor 按卷标识 / 配置值 / 配置键找到一块磁盘，并返回其卷 ID。
+func pveDiskEntryFor(cfg map[string]string, target string) (pveDiskKey, string) {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return pveDiskKey{}, ""
+	}
+	for _, dk := range pveDiskEntries(cfg) {
+		val := strings.TrimSpace(cfg[dk.key])
+		volid := strings.TrimSpace(strings.SplitN(val, ",", 2)[0])
+		if dk.key == target || val == target || volid == target {
+			return dk, volid
+		}
+	}
+	return pveDiskKey{}, ""
+}
+
+// pveDiskStorage 返回虚机现有磁盘使用的存储名，没有磁盘时退回 local-lvm。
+func pveDiskStorage(cfg map[string]string) string {
+	for _, dk := range pveDiskEntries(cfg) {
+		if dk.storage != "" {
+			return dk.storage
+		}
+	}
+	return "local-lvm"
+}
+
+// pveNextDiskKey 返回下一个空闲的磁盘配置键（优先 scsi）。
+func pveNextDiskKey(cfg map[string]string) string {
+	for _, bus := range []string{"scsi", "virtio", "sata"} {
+		for i := 0; i < 16; i++ {
+			key := bus + strconv.Itoa(i)
+			if strings.TrimSpace(cfg[key]) == "" {
+				return key
+			}
+		}
+	}
+	return ""
+}
+
+// pveHostDevEntry 是一个 hostpciN 配置项。
+type pveHostDevEntry struct {
+	key string
+	dev protocol.HostDev
+}
+
+// pveHostDevEntries 解析 hostpciN，保留配置键用于精确增删。
+func pveHostDevEntries(cfg map[string]string) []pveHostDevEntry {
+	out := make([]pveHostDevEntry, 0, 2)
+	type item struct {
+		idx int
+		key string
+	}
+	var items []item
+	for k := range cfg {
+		if !strings.HasPrefix(k, "hostpci") {
+			continue
+		}
+		idx, err := strconv.Atoi(strings.TrimPrefix(k, "hostpci"))
+		if err != nil {
+			continue
+		}
+		items = append(items, item{idx: idx, key: k})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].idx < items[j].idx })
+	for _, it := range items {
+		dev, ok := parsePVEHostDev(cfg[it.key])
+		if !ok {
+			continue
+		}
+		out = append(out, pveHostDevEntry{key: it.key, dev: dev})
+	}
+	return out
+}
+
+// pveNextHostDevKey 返回下一个空闲的 hostpciN 配置键。
+func pveNextHostDevKey(cfg map[string]string) string {
+	for i := 0; i < 16; i++ {
+		key := "hostpci" + strconv.Itoa(i)
+		if strings.TrimSpace(cfg[key]) == "" {
+			return key
+		}
+	}
+	return ""
+}
+
+// pveHostDevArg 生成 hostpciN 的参数值（PCI 地址或 vendor:device）。
+func pveHostDevArg(h protocol.HostDev) (string, error) {
+	addr := strings.TrimSpace(h.Address)
+	if addr == "" && h.VendorID != "" && h.DeviceID != "" {
+		addr = h.VendorID + ":" + h.DeviceID
+	}
+	if addr == "" {
+		return "", fmt.Errorf("直通设备需要填写 PCI 地址或 vendor:device")
+	}
+	return addr + ",pcie=1", nil
+}
+
+// pveNetEntry 是一个 netN 配置项。
+type pveNetEntry struct {
+	key string
+	nic protocol.NIC
+}
+
+// pveNetEntries 解析 net0..net7，保留配置键用于精确增删。
+func pveNetEntries(cfg map[string]string) []pveNetEntry {
+	out := make([]pveNetEntry, 0, 2)
+	for i := 0; i < 8; i++ {
+		key := "net" + strconv.Itoa(i)
+		raw := strings.TrimSpace(cfg[key])
+		if raw == "" {
+			continue
+		}
+		n := protocol.NIC{Bridge: kvField(raw, "bridge"), Model: "virtio"}
+		for _, model := range []string{"virtio", "e1000e", "e1000", "rtl8139", "vmxnet3"} {
+			if mac := kvField(raw, model); mac != "" {
+				n.Model = model
+				n.MAC = strings.ToLower(mac)
+				break
+			}
+		}
+		out = append(out, pveNetEntry{key: key, nic: n})
+	}
+	return out
+}
+
+// pveNextNetKey 返回下一个空闲的 netN 配置键。
+func pveNextNetKey(cfg map[string]string) string {
+	for i := 0; i < 8; i++ {
+		key := "net" + strconv.Itoa(i)
+		if strings.TrimSpace(cfg[key]) == "" {
+			return key
+		}
+	}
+	return ""
+}
+
+// pveNetArg 生成 netN 的参数值（virtio=MAC,bridge=vmbr0）。
+func pveNetArg(n protocol.NIC) (string, error) {
+	bridge := strings.TrimSpace(n.Bridge)
+	if bridge == "" {
+		return "", fmt.Errorf("网卡需要选择网桥")
+	}
+	model := strings.TrimSpace(n.Model)
+	if model == "" {
+		model = "virtio"
+	}
+	arg := model
+	if mac := strings.ToLower(strings.TrimSpace(n.MAC)); mac != "" {
+		arg += "=" + mac
+	}
+	return arg + ",bridge=" + bridge, nil
+}
+
+// containsString 判断字符串切片里是否包含指定值。
+func containsString(list []string, s string) bool {
+	s = strings.TrimSpace(s)
+	for _, it := range list {
+		if strings.TrimSpace(it) == s {
+			return true
+		}
+	}
+	return false
+}
+
+// pveDiskKey 是一块 PVE 磁盘在配置里的键与存储名。
+type pveDiskKey struct {
+	key     string // 例如 scsi0
+	storage string // 例如 local-lvm
 }
 
 // pveDiskKeyIndex 判断配置键是否为磁盘（scsi0 / virtio1 / sata2 / ide3）。
@@ -353,6 +648,7 @@ func pveVMFromConfig(vmid int, status string, cfg map[string]string) protocol.VM
 	}
 	v.Disks = pveDisks(cfg)
 	v.Networks = pveNetworks(cfg)
+	v.NICs = pveNICs(cfg)
 	return v
 }
 
@@ -399,6 +695,27 @@ func pveNetworks(cfg map[string]string) []string {
 		if bridge != "" {
 			out = append(out, bridge)
 		}
+	}
+	return out
+}
+
+// pveNICs 解析 net0..net7 的网卡明细（virtio=MAC,bridge=vmbr0）。
+func pveNICs(cfg map[string]string) []protocol.NIC {
+	out := make([]protocol.NIC, 0, 2)
+	for i := 0; i < 8; i++ {
+		raw := strings.TrimSpace(cfg["net"+strconv.Itoa(i)])
+		if raw == "" {
+			continue
+		}
+		n := protocol.NIC{Bridge: kvField(raw, "bridge"), Model: "virtio"}
+		for _, model := range []string{"virtio", "e1000e", "e1000", "rtl8139", "vmxnet3"} {
+			if mac := kvField(raw, model); mac != "" {
+				n.Model = model
+				n.MAC = strings.ToLower(mac)
+				break
+			}
+		}
+		out = append(out, n)
 	}
 	return out
 }
