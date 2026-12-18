@@ -1357,12 +1357,12 @@ async function vmView() {
                 user('rustdesk_id', 'conn-rd-id', vm.rustdesk_id, '123456789') +
                 pass('rustdesk_password', 'conn-rd-pass', vm.rustdesk_password))}
           </div>
-          <div class="grid-2" style="margin-top:14px">
-            <div class="field"><label>${esc(t('conn.field_ip'))}</label><input type="text" id="vm-ip" value="${esc(vm.ip || '')}" placeholder="192.168.122.10" /></div>
-            <div class="field"><label>${esc(t('conn.field_os'))}</label><input type="text" id="vm-os" value="${esc(vm.os || '')}" placeholder="ubuntu 22.04" /></div>
+          <div class="row tight" style="margin-top:14px;align-items:flex-end;gap:12px">
+            <div class="field" style="width:200px;margin:0"><label>${esc(t('conn.field_ip'))}</label><input type="text" id="vm-ip" value="${esc(vm.ip || '')}" placeholder="192.168.122.10" /></div>
+            <div class="field" style="width:220px;margin:0"><label>${esc(t('conn.field_os'))}</label><input type="text" id="vm-os" value="${esc(vm.os || '')}" placeholder="ubuntu 22.04" /></div>
+            <button class="btn btn-primary btn-sm" data-act="vm-save-settings" data-id="${esc(vm.id)}" style="margin-left:auto">${esc(t('action.save'))}</button>
           </div>
-          <p class="hint">${esc(t('conn.host_hint'))}</p>
-          <button class="btn btn-primary btn-sm mt8" data-act="vm-save-settings" data-id="${esc(vm.id)}">${esc(t('action.save'))}</button>
+          <p class="hint mt8">${esc(t('conn.host_hint'))}</p>
         </div>
       </div>`;
   }
@@ -1482,8 +1482,6 @@ function protocolCards(vm, protos) {
           ${p.name === 'vnc' && p.enabled ? `<a class="btn btn-sm" href="${esc(p.link || '/api/vms/' + vm.id + '/remote.vnc')}">${esc(t('conn.vnc_file'))}</a>` : ''}
         </div>
         ${p.command && p.enabled ? `<div class="mute small mt8 mono ellipsis1" title="${esc(p.command)}">${esc(p.command)}</div>` : ''}
-        ${p.name === 'vnc' && p.enabled ? `<div class="mute small mt8 ellipsis1" title="${esc(t('conn.vnc_hint'))}">${esc(t('conn.vnc_hint'))}</div>` : ''}
-        ${p.note ? `<div class="mute small mt8 ellipsis1" title="${esc(p.note)}">${esc(p.note)}</div>` : ''}
       </div>`;
     })
     .join('');
