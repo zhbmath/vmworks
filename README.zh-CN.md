@@ -260,6 +260,10 @@ PVE 节点接入后：
 - **模板虚机自动识别**：采集时按 `qm config <vmid>` 里的 `template: 1` 判定
   （等价于 `qm list | grep -v VMID | awk '{print $1}' | xargs -I {} sh -c 'qm config {} | grep -q "^template: 1"'`），
   在树 / 列表 / 详情里显示「模板」徽标，并禁用开关机、强制停止、删除等操作，服务端同样拒绝，避免误操作。
+- 直通显卡取自 `qm config` 的 `hostpciN`（支持 `0000:01:00` / `01:00.0` / `mapping=xxx` / `10de:2684`），
+  结合 `lspci` / sysfs 补全型号与 vendor:device。
+- 虚机「硬件」页的 vCPU、内存、磁盘路径可直接编辑（虚机需彻底关机），保存后重新开机生效：
+  libvirt 走 `virsh define` 改 XML，PVE 走 `qm set --cores/--memory/--scsiN`。
 - 存储池来自 `pvesm status`，并补上 `path` / `vgname` / `thinpool` 等来源信息。
 
 ## 常用命令

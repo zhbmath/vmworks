@@ -70,6 +70,46 @@ func TestPVEVMFromConfigTemplate(t *testing.T) {
 	}
 }
 
+func TestPVEHostDevs(t *testing.T) {
+	cfg := map[string]string{
+		"hostpci1": "0000:02:00,pcie=1",
+		"hostpci0": "0000:01:00.0,pcie=1,x-vga=1",
+		"hostpci2": "mapping=gpu-4090",
+		"hostpci3": "10de:2684",
+	}
+	devs := pveHostDevs(cfg)
+	if len(devs) != 4 {
+		t.Fatalf("应按序号解析出 4 块直通设备: %+v", devs)
+	}
+	if devs[0].Address != "0000:01:00.0" || devs[0].Type != "pci" || devs[0].Driver != "vfio" {
+		t.Fatalf("hostpci0 解析错误: %+v", devs[0])
+	}
+	if devs[1].Address != "0000:02:00.0" {
+		t.Fatalf("缺省 function 应补 .0: %+v", devs[1])
+	}
+	if devs[2].Address != "gpu-4090" {
+		t.Fatalf("mapping= 写法应保留映射名: %+v", devs[2])
+	}
+	if devs[3].VendorID != "10de:2684" {
+		t.Fatalf("vendor:device 写法应放入 VendorID: %+v", devs[3])
+	}
+}
+
+func TestNormalizePCIAddr(t *testing.T) {
+	cases := map[string]string{
+		"0000:01:00.0": "0000:01:00.0",
+		"0000:01:00":   "0000:01:00.0",
+		"01:00.0":      "0000:01:00.0",
+		"01:00":        "0000:01:00.0",
+		"":             "",
+	}
+	for in, want := range cases {
+		if got := normalizePCIAddr(in); got != want {
+			t.Errorf("normalizePCIAddr(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestPVEVMFromConfigMissingName(t *testing.T) {
 	v := pveVMFromConfig(105, "", map[string]string{"memory": "1024"})
 	if v.Name != "vm-105" || v.State != "unknown" {

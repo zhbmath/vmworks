@@ -238,6 +238,11 @@ Template VMs are detected from `template: 1` in `qm config <vmid>` (same as
 with a `Template` badge in the tree, VM list and VM summary; power and delete actions are disabled in the UI and
 rejected with `403` by the server so a template cannot be stopped or removed by accident.
 
+Passthrough GPUs are read from `hostpciN` in `qm config` (`0000:01:00`, `01:00.0`, `mapping=xxx`, `10de:2684` forms),
+enriched with model / vendor:device from `lspci` or sysfs. The VM **Hardware** tab lists one disk and one GPU per row
+and lets you edit vCPU, memory and disk paths while the VM is fully powered off (libvirt: `virsh define` on the patched
+XML; PVE: `qm set --cores/--memory/--scsiN`); changes apply on the next power on.
+
 ## Commands
 
 ```bash

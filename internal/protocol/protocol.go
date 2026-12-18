@@ -24,6 +24,8 @@ const (
 	TypeExecResp        Type = "exec.resp"
 	TypeVMAction        Type = "vm.action"
 	TypeVMActionResp    Type = "vm.action.resp"
+	TypeVMHardware      Type = "vm.hardware"
+	TypeVMHardwareResp  Type = "vm.hardware.resp"
 	TypeVMCreate        Type = "vm.create"
 	TypeVMCreateResp    Type = "vm.create.resp"
 	TypeVMDelete        Type = "vm.delete"
@@ -246,6 +248,21 @@ type VMActionResp struct {
 	ExitCode int    `json:"exit_code"`
 	Output   string `json:"output"`
 	State    string `json:"state"`
+}
+
+// VMHardware 请求修改虚机硬件配置（需彻底关机，重新开机后生效）。
+type VMHardware struct {
+	Name     string   `json:"name"`
+	ID       string   `json:"id,omitempty"` // 平台原生 ID（PVE 为 vmid）
+	VCPUs    int      `json:"vcpus"`
+	MemoryMB int64    `json:"memory_mb"`
+	Disks    []string `json:"disks,omitempty"` // 与当前磁盘顺序一致的新路径，空串表示保持原样
+}
+
+// VMHardwareResp 是硬件修改结果。
+type VMHardwareResp struct {
+	ExitCode int    `json:"exit_code"`
+	Output   string `json:"output"`
 }
 
 // VMCreateReq 请求在节点上创建一台虚拟机。

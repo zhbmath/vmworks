@@ -1232,9 +1232,16 @@ async function vmView() {
 
   if (state.tab === 'hardware') {
     const disks = vm.disks || [];
+    const tpl = !!vm.template;
+    const running = String(vm.state || '').toLowerCase() === 'running';
+    const canEdit = !tpl;
+    const input = (id, val, unit, w) =>
+      `<input class="input input-sm mono" id="${id}" type="number" min="1" style="width:${w || 110}px" value="${esc(String(val || ''))}" ${canEdit ? '' : 'disabled'}>${
+        unit ? ` <span class="mute small">${unit}</span>` : ''
+      }`;
     const rows = [
-      [t('vms.vcpus'), vm.vcpus || '—'],
-      [t('vms.memory'), fmtMem(vm.memory_mb)],
+      [t('vms.vcpus'), canEdit ? input('hw-vcpus', vm.vcpus) : vm.vcpus || '—'],
+      [t('vms.memory'), canEdit ? input('hw-mem', vm.memory_mb, 'MB', 130) : fmtMem(vm.memory_mb)],
       [t('vms.ip'), `<span class="mono">${esc(vm.ip || '—')}</span>`],
       ['VNC', vm.vnc_port ? `<span class="mono">127.0.0.1:${vm.vnc_port}</span>` : '—'],
       ['UUID', `<span class="mono small">${esc(vm.uuid || '—')}</span>`],
@@ -1245,44 +1252,52 @@ async function vmView() {
       [t('vms.node'), `<span class="mono">${esc(node.name || vm.node_name || '—')}</span>`],
       [t('vms.qga'), qgaBadge(vm.qga, vm.qga_running)],
     ];
+    // 磁盘：每个磁盘单独一行「磁盘 N | 路径」，可编辑
     const diskRows = disks.length
-      ? `<div class="table-wrap"><table class="table"><thead><tr>
-          <th>${esc(t('vms.disk_path'))}</th></tr></thead><tbody>
-          ${disks.map((d) => `<tr><td class="mono small">${esc(d)}</td></tr>`).join('')}
-        </tbody></table></div>`
+      ? disks
+          .map(
+            (d, i) => `<div class="prop"><div class="k">${esc(t('vms.disk'))} ${i + 1}</div><div class="v">${
+              canEdit
+                ? `<input class="input input-sm mono" id="hw-disk-${i}" style="width:100%;max-width:520px" value="${esc(d)}">`
+                : `<span class="mono small">${esc(d)}</span>`
+            }</div></div>`
+          )
+          .join('')
       : `<div class="panel-body"><p class="hint">${esc(t('vms.no_disks'))}</p></div>`;
-    // 直通设备（PCI 显卡 / USB）：显示型号、PCI 地址、vendor:device 与驱动
+    // 直通显卡：每块设备一行「直通显卡 N | PCI · 型号 · vendor:device · 驱动」
     const hostdevs = vm.hostdevs || [];
     const hdRows = hostdevs.length
-      ? `<div class="table-wrap"><table class="table"><thead><tr>
-          <th>${esc(t('vms.hostdev_type'))}</th>
-          <th>${esc(t('vms.hostdev_addr'))}</th>
-          <th>${esc(t('vms.hostdev_name'))}</th>
-          <th>Vendor:Device</th>
-          <th>${esc(t('vms.hostdev_driver'))}</th>
-        </tr></thead><tbody>
-          ${hostdevs
-            .map((h) => {
-              const id = [h.vendor_id, h.device_id].filter(Boolean).join(':');
-              return `<tr>
-                <td>${esc(String(h.type || 'pci').toUpperCase())}</td>
-                <td class="mono small">${esc(h.address || '—')}</td>
-                <td>${esc(h.name || '—')}</td>
-                <td class="mono small">${esc(id || '—')}</td>
-                <td class="mono small">${esc(h.driver || '—')}</td>
-              </tr>`;
-            })
-            .join('')}
-        </tbody></table></div>`
+      ? hostdevs
+          .map((h, i) => {
+            const vid = [h.vendor_id, h.device_id].filter(Boolean).join(':');
+            const parts = [
+              h.address ? `<span class="mono small">${esc(h.address)}</span>` : '',
+              h.name ? `<span>${esc(h.name)}</span>` : '',
+              vid ? `<span class="mono small">${esc(vid)}</span>` : '',
+              h.driver ? `<span class="mute small">${esc(h.driver)}</span>` : '',
+            ].filter(Boolean);
+            return `<div class="prop"><div class="k">${esc(t('vms.gpu'))} ${i + 1}</div><div class="v">${parts.join(' · ')}</div></div>`;
+          })
+          .join('')
       : `<div class="panel-body"><p class="hint">${esc(t('vms.hostdev_none'))}</p></div>`;
     return `
       <div class="pane">
         <div class="panel"><div class="panel-head">${esc(t('tab.hardware'))}</div>
           <div class="proplist">${rows.map(([k, v]) => `<div class="prop"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
           <div class="panel-head">${esc(t('vms.disks'))}<span class="mute small">${disks.length}</span></div>
-          ${diskRows}
+          ${disks.length ? `<div class="proplist">${diskRows}</div>` : diskRows}
           <div class="panel-head">${esc(t('vms.hostdevs'))}<span class="mute small">${hostdevs.length}</span></div>
-          ${hdRows}
+          ${hostdevs.length ? `<div class="proplist">${hdRows}</div>` : hdRows}
+          ${
+            canEdit
+              ? `<div class="panel-body">
+            <div class="row tight">
+              <button class="btn btn-sm btn-primary" data-act="vm-hardware-save" data-id="${esc(vm.id || id)}" ${running ? 'disabled' : ''}>${esc(t('vms.hw_save'))}</button>
+            </div>
+            <p class="hint mt8">${esc(running ? t('vms.hw_need_off') : t('vms.hw_hint'))}</p>
+          </div>`
+              : ''
+          }
         </div>
         <div class="panel"><div class="panel-head">${esc(t('ui.notes'))}</div>
           <div class="panel-body"><p class="hint">${esc(vm.notes || t('ui.no_notes'))}</p></div>
@@ -2154,6 +2169,37 @@ async function saveVMSettings(id) {
 
 /* ---------------- 宿主机环境检查 / 一键配置 ---------------- */
 
+// saveVMHardware 保存硬件页的 vCPU / 内存 / 磁盘路径；虚机需彻底关机，重新开机后生效。
+async function saveVMHardware(id) {
+  const val = (elId) => {
+    const el = document.getElementById(elId);
+    return el ? el.value.trim() : '';
+  };
+  const disks = [];
+  document.querySelectorAll('[id^="hw-disk-"]').forEach((el) => disks.push(el.value.trim()));
+  const body = {
+    vcpus: parseInt(val('hw-vcpus'), 10) || 0,
+    memory_mb: parseInt(val('hw-mem'), 10) || 0,
+    disks,
+  };
+  try {
+    const r = await api('/api/vms/' + id + '/hardware', { method: 'POST', body });
+    if (r.exit_code !== 0) {
+      toast((r.output || '').trim() || 'exit ' + r.exit_code, true);
+      return;
+    }
+    toast(t('vms.hw_saved'));
+    setTimeout(async () => {
+      try {
+        await loadAll();
+      } catch (e) {}
+      render();
+    }, 900);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 const PREP_BADGE = {
   ok: ['badge-running', 'prep.st_ok'],
   warn: ['badge-paused', 'prep.st_warn'],
@@ -2756,6 +2802,9 @@ document.addEventListener('click', async (ev) => {
       break;
     case 'vm-actions':
       openVMActions(id, target.dataset.name || '');
+      break;
+    case 'vm-hardware-save':
+      saveVMHardware(id);
       break;
     case 'vm-save-settings':
       saveVMSettings(id);

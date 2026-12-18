@@ -408,6 +408,13 @@ func (s *session) handle(ctx context.Context, m protocol.Message) {
 			return
 		}
 		go s.runVMAction(ctx, m.ID, req)
+	case protocol.TypeVMHardware:
+		var req protocol.VMHardware
+		if err := m.Decode(&req); err != nil {
+			s.sendErr(m.ID, "参数错误: %v", err)
+			return
+		}
+		go s.runVMHardware(ctx, m.ID, req)
 	case protocol.TypeVMCreate:
 		var req protocol.VMCreateReq
 		if err := m.Decode(&req); err != nil {
@@ -551,6 +558,23 @@ func (s *session) runVMAction(ctx context.Context, id string, req protocol.VMAct
 		State:    vmState(ctx, req.Name),
 	})
 	// 状态变化后立即刷新清单。
+	s.sendInventory(ctx, "")
+}
+
+// runVMHardware 修改虚机硬件（vCPU / 内存 / 磁盘路径），关机后重新开机生效。
+func (s *session) runVMHardware(ctx context.Context, id string, req protocol.VMHardware) {
+	var resp protocol.VMHardwareResp
+	if s.a.platform() == platformPVE {
+		vmid, err := resolvePVEVMID(ctx, req.ID, req.Name)
+		if err != nil {
+			s.sendErr(id, "%v", err)
+			return
+		}
+		resp = pveSetHardware(ctx, vmid, req)
+	} else {
+		resp = setVMHardware(ctx, req)
+	}
+	s.send(protocol.TypeVMHardwareResp, id, resp)
 	s.sendInventory(ctx, "")
 }
 

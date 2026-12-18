@@ -232,6 +232,99 @@ func pciDevices(ctx context.Context) map[string]pciInfo {
 	return out
 }
 
+// setVMHardware 修改 libvirt 虚机的 vCPU / 内存 / 磁盘路径：改 XML 后重新 define，需关机状态。
+func setVMHardware(ctx context.Context, req protocol.VMHardware) protocol.VMHardwareResp {
+	if strings.TrimSpace(req.Name) == "" {
+		return protocol.VMHardwareResp{ExitCode: 1, Output: "虚机名不能为空"}
+	}
+	if state := vmState(ctx, req.Name); state != "shut off" {
+		return protocol.VMHardwareResp{ExitCode: 1, Output: "虚机当前状态为 " + state + "，请先彻底关机再修改硬件"}
+	}
+	cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	xmlText, err := runVirsh(cctx, "dumpxml", req.Name)
+	if err != nil {
+		return protocol.VMHardwareResp{ExitCode: 1, Output: "读取虚机 XML 失败: " + err.Error()}
+	}
+	patched, err := patchDomainHardware(xmlText, req)
+	if err != nil {
+		return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
+	}
+	if patched == xmlText {
+		return protocol.VMHardwareResp{ExitCode: 0, Output: "没有需要修改的硬件项"}
+	}
+	tmp, err := os.CreateTemp("", "vmworks-hw-*.xml")
+	if err != nil {
+		return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(patched); err != nil {
+		tmp.Close()
+		return protocol.VMHardwareResp{ExitCode: 1, Output: err.Error()}
+	}
+	tmp.Close()
+	out, err := runVirsh(cctx, "define", tmp.Name())
+	if err != nil {
+		return protocol.VMHardwareResp{ExitCode: 1, Output: strings.TrimSpace(out + "\n" + err.Error())}
+	}
+	return protocol.VMHardwareResp{ExitCode: 0, Output: strings.TrimSpace(out)}
+}
+
+var (
+	reVCPU    = regexp.MustCompile(`(?s)(<vcpu[^>]*>)\s*\d+\s*(</vcpu>)`)
+	reMemory  = regexp.MustCompile(`(?s)(<memory[^>]*unit='KiB'[^>]*>)\s*\d+\s*(</memory>)`)
+	reCurMem  = regexp.MustCompile(`(?s)(<currentMemory[^>]*unit='KiB'[^>]*>)\s*\d+\s*(</currentMemory>)`)
+	reDiskBlk = regexp.MustCompile(`(?s)<disk\b[^>]*device=['"]disk['"][^>]*>.*?</disk>`)
+	reDiskSrc = regexp.MustCompile(`(<source\s+file=['"])[^'"]+(['"])`)
+)
+
+// patchDomainHardware 按需替换 XML 里的 vcpu / memory / 磁盘路径，返回新 XML。
+func patchDomainHardware(xmlText string, req protocol.VMHardware) (string, error) {
+	out := xmlText
+	if req.VCPUs > 0 {
+		if !reVCPU.MatchString(out) {
+			return "", fmt.Errorf("虚机 XML 中没有 <vcpu> 节点，无法修改 vCPU")
+		}
+		out = reVCPU.ReplaceAllString(out, "${1}"+strconv.Itoa(req.VCPUs)+"${2}")
+	}
+	if req.MemoryMB > 0 {
+		kib := strconv.FormatInt(req.MemoryMB*1024, 10)
+		if !reMemory.MatchString(out) {
+			return "", fmt.Errorf("虚机 XML 中没有 <memory> 节点，无法修改内存")
+		}
+		out = reMemory.ReplaceAllString(out, "${1}"+kib+"${2}")
+		if reCurMem.MatchString(out) {
+			out = reCurMem.ReplaceAllString(out, "${1}"+kib+"${2}")
+		}
+	}
+	paths := make([]string, 0, len(req.Disks))
+	for _, p := range req.Disks {
+		paths = append(paths, strings.TrimSpace(p))
+	}
+	if len(paths) > 0 {
+		blocks := reDiskBlk.FindAllStringIndex(out, -1)
+		if len(blocks) > 0 {
+			var b strings.Builder
+			last := 0
+			for i, span := range blocks {
+				b.WriteString(out[last:span[0]])
+				block := out[span[0]:span[1]]
+				if i < len(paths) && paths[i] != "" {
+					if !reDiskSrc.MatchString(block) {
+						return "", fmt.Errorf("第 %d 块磁盘没有 source file，无法修改路径", i+1)
+					}
+					block = reDiskSrc.ReplaceAllString(block, "${1}"+paths[i]+"${2}")
+				}
+				b.WriteString(block)
+				last = span[1]
+			}
+			b.WriteString(out[last:])
+			out = b.String()
+		}
+	}
+	return out, nil
+}
+
 // resolveHostDevs 补全直通设备的型号与缺失的 vendor/device id。
 func resolveHostDevs(ctx context.Context, devs []protocol.HostDev) []protocol.HostDev {
 	if len(devs) == 0 {

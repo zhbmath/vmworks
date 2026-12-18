@@ -143,6 +143,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PATCH /api/vms/{id}", s.requireAuth(s.handleUpdateVM))
 	s.mux.HandleFunc("DELETE /api/vms/{id}", s.requireAuth(s.handleDeleteVM))
 	s.mux.HandleFunc("POST /api/vms/{id}/action", s.requireAuth(s.handleVMAction))
+	s.mux.HandleFunc("POST /api/vms/{id}/hardware", s.requireAuth(s.handleVMHardware))
 	s.mux.HandleFunc("POST /api/vms/{id}/qga", s.requireAuth(s.handleVMQGA))
 	s.mux.HandleFunc("GET /api/vms/{id}/connection", s.requireAuth(s.handleVMConnection))
 	s.mux.HandleFunc("GET /api/vms/{id}/remote.rdp", s.requireAuth(s.handleVMRDPFile))

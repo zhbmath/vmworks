@@ -140,6 +140,68 @@ func (s *Server) handleVMAction(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, resp)
 }
 
+type vmHardwareReq struct {
+	VCPUs    int      `json:"vcpus"`
+	MemoryMB int64    `json:"memory_mb"`
+	Disks    []string `json:"disks"`
+}
+
+// handleVMHardware 修改虚机硬件配置（vCPU / 内存 / 磁盘路径），彻底关机后开机生效。
+func (s *Server) handleVMHardware(w http.ResponseWriter, r *http.Request) {
+	vm, node, err := s.loadVM(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "虚拟机不存在")
+		return
+	}
+	if vm.Template {
+		writeErr(w, http.StatusForbidden, "模板虚机不允许修改硬件，请在 PVE 中克隆或转换")
+		return
+	}
+	var req vmHardwareReq
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	if req.VCPUs <= 0 && req.MemoryMB <= 0 && len(req.Disks) == 0 {
+		writeErr(w, http.StatusBadRequest, "没有需要修改的硬件项")
+		return
+	}
+	if req.VCPUs < 0 || req.MemoryMB < 0 {
+		writeErr(w, http.StatusBadRequest, "vCPU / 内存必须为正数")
+		return
+	}
+	if strings.EqualFold(vm.State, "running") {
+		writeErr(w, http.StatusConflict, "虚机正在运行，请先彻底关机再修改硬件")
+		return
+	}
+	c, ok := s.h.Get(node.ID)
+	if !ok {
+		writeErr(w, http.StatusConflict, "节点离线，无法修改硬件")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 150*time.Second)
+	defer cancel()
+	frame, err := c.Call(ctx, protocol.TypeVMHardware, protocol.VMHardware{
+		Name: vm.Name, ID: vm.ExtID, VCPUs: req.VCPUs, MemoryMB: req.MemoryMB, Disks: req.Disks,
+	}, 140*time.Second)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "修改失败: %v", err)
+		return
+	}
+	var resp protocol.VMHardwareResp
+	if err := frame.Decode(&resp); err != nil {
+		writeErr(w, http.StatusBadGateway, "解析响应失败: %v", err)
+		return
+	}
+	level := "info"
+	if resp.ExitCode != 0 {
+		level = "warn"
+	}
+	s.st.AddEvent(level, "vm.hardware", node.ID, vm.ID,
+		fmt.Sprintf("%s 修改 %s 硬件: vCPU %d / 内存 %dMB (exit %d)", s.clientName(r), vm.Name, req.VCPUs, req.MemoryMB, resp.ExitCode))
+	writeOK(w, resp)
+}
+
 /* ---------------- 虚拟机生命周期 ---------------- */
 
 // handleCreateVM 在指定节点上创建一台虚拟机。

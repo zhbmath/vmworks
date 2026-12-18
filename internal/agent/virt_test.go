@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/zhbmath/vmworks/internal/protocol"
@@ -195,5 +196,57 @@ func TestVMCreateValidation(t *testing.T) {
 	}
 	if resp.Output == "" {
 		t.Error("应返回失败原因")
+	}
+}
+
+const hwDomainSample = `<?xml version="1.0"?>
+<domain type='kvm'>
+  <name>u2204-04</name>
+  <memory unit='KiB'>134217728</memory>
+  <currentMemory unit='KiB'>134217728</currentMemory>
+  <vcpu placement='static'>24</vcpu>
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2'/>
+      <source file='/vms/u2204-base04.qcow2'/>
+      <target dev='vda' bus='virtio'/>
+    </disk>
+    <disk type='file' device='disk'>
+      <source file='/vms/u2204-data.qcow2'/>
+      <target dev='vdb' bus='virtio'/>
+    </disk>
+    <disk type='file' device='cdrom'>
+      <source file='/iso/ubuntu.iso'/>
+      <target dev='hdc' bus='ide'/>
+    </disk>
+  </devices>
+</domain>`
+
+func TestPatchDomainHardware(t *testing.T) {
+	out, err := patchDomainHardware(hwDomainSample, protocol.VMHardware{
+		VCPUs:    8,
+		MemoryMB: 16384,
+		Disks:    []string{"/vms/new-a.qcow2", "", "/iso/other.iso"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "<vcpu placement='static'>8</vcpu>") {
+		t.Error("vCPU 未替换")
+	}
+	if !strings.Contains(out, "<memory unit='KiB'>16777216</memory>") {
+		t.Error("memory 未替换")
+	}
+	if !strings.Contains(out, "<currentMemory unit='KiB'>16777216</currentMemory>") {
+		t.Error("currentMemory 未替换")
+	}
+	if !strings.Contains(out, "<source file='/vms/new-a.qcow2'/>") {
+		t.Error("第一块磁盘路径未替换")
+	}
+	if !strings.Contains(out, "<source file='/vms/u2204-data.qcow2'/>") {
+		t.Error("空字符串表示保持原路径，不应被清空")
+	}
+	if !strings.Contains(out, "<source file='/iso/ubuntu.iso'/>") {
+		t.Error("光驱不属于 device='disk'，不应被替换")
 	}
 }

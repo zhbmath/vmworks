@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,7 +97,184 @@ func pveVMDetail(ctx context.Context, item pveVM) protocol.VM {
 	if v.VNCPort == 0 {
 		v.VNCPort = pveVNCPort(ctx, item.VMID)
 	}
+	// 直通设备：hostpciN 形如 `0000:01:00,pcie=1,x-vga=1`，补全 PCI 型号 / vendor:device
+	v.HostDevs = resolveHostDevs(ctx, pveHostDevs(cfg))
 	return v
+}
+
+// pveHostDevs 从 `qm config` 里解析 hostpciN（PCI 直通，多为显卡），按序号返回。
+func pveHostDevs(cfg map[string]string) []protocol.HostDev {
+	type item struct {
+		idx int
+		dev protocol.HostDev
+	}
+	var items []item
+	for k, raw := range cfg {
+		if !strings.HasPrefix(k, "hostpci") {
+			continue
+		}
+		idx, err := strconv.Atoi(strings.TrimPrefix(k, "hostpci"))
+		if err != nil {
+			continue
+		}
+		// 取第一个逗号前的部分：PCI 地址、mapping=xxx 或 vendor/device
+		first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(raw), ",", 2)[0])
+		if first == "" {
+			continue
+		}
+		dev := protocol.HostDev{Type: "pci", Driver: "vfio"}
+		switch {
+		case strings.HasPrefix(first, "mapping="):
+			dev.Address = strings.TrimPrefix(first, "mapping=")
+		case isVendorDevice(first):
+			// 形如 10de:2684 的 vendor:device 直通
+			dev.VendorID = first
+		case strings.Contains(first, ":"):
+			dev.Address = normalizePCIAddr(first)
+		default:
+			dev.Address = first
+		}
+		items = append(items, item{idx: idx, dev: dev})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].idx < items[j].idx })
+	out := make([]protocol.HostDev, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.dev)
+	}
+	return out
+}
+
+// isVendorDevice 判断是否为 `10de:2684` 形式的 PCI vendor:device。
+func isVendorDevice(s string) bool {
+	parts := strings.Split(s, ":")
+	if len(parts) != 2 || len(parts[0]) != 4 || len(parts[1]) != 4 {
+		return false
+	}
+	for _, p := range parts {
+		if _, err := strconv.ParseUint(p, 16, 32); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizePCIAddr 把 `01:00`、`0000:01:00` 这类写法补成 `0000:01:00.0`。
+func normalizePCIAddr(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if !strings.Contains(s, ":") {
+		return s
+	}
+	parts := strings.Split(s, ":")
+	if len(parts) == 2 { // bus:slot[.fn]
+		s = "0000:" + s
+	}
+	if !strings.Contains(s, ".") {
+		s += ".0"
+	}
+	return s
+}
+
+// pveSetHardware 修改 PVE 虚机硬件：vCPU（cores）、内存（MB）、磁盘卷。
+func pveSetHardware(ctx context.Context, vmid int, req protocol.VMHardware) protocol.VMHardwareResp {
+	if pveVMState(ctx, vmid) == "running" {
+		return protocol.VMHardwareResp{ExitCode: 1, Output: "虚机正在运行，请先彻底关机再修改硬件"}
+	}
+	args := []string{"set", strconv.Itoa(vmid)}
+	if req.VCPUs > 0 {
+		args = append(args, "--cores", strconv.Itoa(req.VCPUs))
+	}
+	if req.MemoryMB > 0 {
+		args = append(args, "--memory", strconv.FormatInt(req.MemoryMB, 10))
+	}
+	// 磁盘：按当前配置里 scsi/virtio/sata/ide 的序号顺序替换
+	if len(req.Disks) > 0 {
+		keys := pveDiskKeys(ctx, vmid)
+		for i, path := range req.Disks {
+			path = strings.TrimSpace(path)
+			if path == "" || i >= len(keys) {
+				continue
+			}
+			if !strings.Contains(path, ":") {
+				path = strings.TrimSuffix(keys[i].storage+":", ":") + path
+			}
+			args = append(args, "--"+keys[i].key, path)
+		}
+	}
+	if len(args) == 2 {
+		return protocol.VMHardwareResp{ExitCode: 0, Output: "没有需要修改的硬件项"}
+	}
+	cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	out, err := runPVE(cctx, "qm", args...)
+	msg := strings.TrimSpace(out)
+	code := 0
+	if err != nil {
+		code = 1
+		if msg == "" {
+			msg = err.Error()
+		} else {
+			msg += "\n" + err.Error()
+		}
+	}
+	return protocol.VMHardwareResp{ExitCode: code, Output: msg}
+}
+
+// pveDiskKey 是一块 PVE 磁盘在配置里的键与存储名。
+type pveDiskKey struct {
+	key     string // 例如 scsi0
+	storage string // 例如 local-lvm
+}
+
+// pveDiskKeys 按序号列出虚机的真实磁盘（跳过光驱与 cloudinit）。
+func pveDiskKeys(ctx context.Context, vmid int) []pveDiskKey {
+	out, err := runPVE(ctx, "qm", "config", strconv.Itoa(vmid))
+	if err != nil {
+		return nil
+	}
+	cfg := parseQMConfig(out)
+	type item struct {
+		idx int
+		dk  pveDiskKey
+	}
+	var items []item
+	for k, v := range cfg {
+		_, idx, ok := pveDiskKeyIndex(k)
+		if !ok {
+			continue
+		}
+		val := strings.TrimSpace(v)
+		if strings.Contains(val, "media=cdrom") || strings.Contains(val, "cloudinit") {
+			continue
+		}
+		storage := ""
+		if i := strings.Index(val, ":"); i > 0 {
+			storage = val[:i]
+		}
+		items = append(items, item{idx: idx, dk: pveDiskKey{key: k, storage: storage}})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].idx < items[j].idx })
+	out2 := make([]pveDiskKey, 0, len(items))
+	for _, it := range items {
+		out2 = append(out2, it.dk)
+	}
+	return out2
+}
+
+// pveDiskKeyIndex 判断配置键是否为磁盘（scsi0 / virtio1 / sata2 / ide3）。
+func pveDiskKeyIndex(key string) (string, int, bool) {
+	for _, bus := range []string{"scsi", "virtio", "sata", "ide"} {
+		if strings.HasPrefix(key, bus) {
+			n, err := strconv.Atoi(strings.TrimPrefix(key, bus))
+			if err != nil {
+				return "", 0, false
+			}
+			return bus, n, true
+		}
+	}
+	return "", 0, false
 }
 
 // parseQMList 解析 `qm list`：
