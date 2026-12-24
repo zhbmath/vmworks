@@ -209,7 +209,7 @@ function buildShell() {
   $('#root').innerHTML = `
     <div class="app">
       <header class="topbar">
-        <div class="brand"><img class="brand-logo" src="/logo.png" alt="vmworks" />vmworks ${ver ? `<span class="ver">${esc(ver)}</span>` : ''}</div>
+        <a class="brand" href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer" title="${esc(t('ui.releases'))}"><img class="brand-logo" src="/logo.png" alt="vmworks" />vmworks ${ver ? `<span class="ver">${esc(ver)}</span>` : ''}</a>
         <div class="top-search">
           ${ICON.search}
           <input id="global-search" type="text" placeholder="${esc(t('ui.search_ph'))}" value="${esc(state.q)}" />
