@@ -234,6 +234,8 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
 .top-search svg { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--text-mute); }
 
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+/* 按钮内的 svg 图标必须显式定尺寸：.ico 只在 .tree-item 下定义过，顶栏这类按钮里的 svg 会退回默认 300x150 */
+.btn .ico { width: 14px; height: 14px; flex: none; }
 
 .user-chip {
   display: inline-flex;

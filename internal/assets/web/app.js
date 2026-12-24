@@ -221,7 +221,8 @@ function buildShell() {
             <button data-act="lang" data-lang="en" class="${LANG === 'en' ? 'active' : ''}">EN</button>
           </div>
           <span class="user-chip"><span class="avatar">${esc(String(u.username || 'a').slice(0, 1).toUpperCase())}</span>${esc(u.username || '')}</span>
-          <a class="btn btn-ghost btn-sm" href="${HELP_URL}" target="_blank" rel="noopener noreferrer" title="${esc(t('ui.help'))}" aria-label="${esc(t('ui.help'))}">${ICON.help}</a>
+          <button class="btn btn-ghost btn-sm" data-act="sel-settings" title="${esc(t('tree.settings'))}">${ICON.gear}<span>${esc(t('tree.settings'))}</span></button>
+          <a class="btn btn-ghost btn-sm" href="${HELP_URL}" target="_blank" rel="noopener noreferrer" title="${esc(t('ui.help'))}" aria-label="${esc(t('ui.help'))}">${ICON.help}<span>${esc(t('ui.help'))}</span></a>
           <button class="btn btn-ghost btn-sm" data-act="logout">${esc(t('action.logout'))}</button>
         </div>
       </header>
