@@ -63,6 +63,7 @@ a { color: var(--accent-2); }
   border-radius: 6px;
   font-size: 12.5px;
   cursor: pointer;
+  text-decoration: none;
   transition: background .14s, border-color .14s, transform .04s;
   white-space: nowrap;
   font-family: inherit;

@@ -51,6 +51,7 @@ const ICON = {
   search: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></svg>',
   caret: '<svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5 11 8l-5 4.5"/></svg>',
   eye: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.6 8S4 3.9 8 3.9 14.4 8 14.4 8 12 12.1 8 12.1 1.6 8 1.6 8Z"/><circle cx="8" cy="8" r="1.7"/></svg>',
+  help: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M6.3 6.2a1.8 1.8 0 0 1 3.4.7c0 1.2-1.7 1.5-1.7 2.6"/><circle cx="8" cy="11.6" r=".6" fill="currentColor" stroke="none"/></svg>',
 };
 
 /* ---------------- 基础工具 ---------------- */
@@ -220,7 +221,7 @@ function buildShell() {
             <button data-act="lang" data-lang="en" class="${LANG === 'en' ? 'active' : ''}">EN</button>
           </div>
           <span class="user-chip"><span class="avatar">${esc(String(u.username || 'a').slice(0, 1).toUpperCase())}</span>${esc(u.username || '')}</span>
-          <button class="btn btn-ghost btn-sm" data-act="sel-settings" title="${esc(t('tree.settings'))}">${ICON.gear}</button>
+          <a class="btn btn-ghost btn-sm" href="${HELP_URL}" target="_blank" rel="noopener noreferrer" title="${esc(t('ui.help'))}" aria-label="${esc(t('ui.help'))}">${ICON.help}</a>
           <button class="btn btn-ghost btn-sm" data-act="logout">${esc(t('action.logout'))}</button>
         </div>
       </header>
@@ -2897,6 +2898,8 @@ async function setUpdateMode(mode) {
 /* ---------------- 设置：版本号弹窗（随时手动检查更新） ---------------- */
 
 const RELEASES_URL = 'https://github.com/zhbmath/vmworks/releases';
+// HELP_URL 是顶栏「在线帮助」按钮打开的中文说明文档。
+const HELP_URL = 'https://github.com/zhbmath/vmworks/blob/main/README.zh-CN.md';
 
 // openVersionCheck 打开版本弹窗，并立即向 GitHub Releases 查询最新 tag。
 async function openVersionCheck() {
