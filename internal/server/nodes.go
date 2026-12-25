@@ -104,6 +104,27 @@ type createNodeReq struct {
 	ListenAddr string `json:"listen_addr"`
 }
 
+// nodeNameTaken 返回与 name 重名的节点（忽略大小写、首尾空格），excludeID 用于改名时排除自身。
+func (s *Server) nodeNameTaken(name, excludeID string) *store.Node {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	nodes, err := s.st.ListNode()
+	if err != nil {
+		return nil
+	}
+	for _, n := range nodes {
+		if n.ID == excludeID {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(n.Name), name) {
+			return n
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	var req createNodeReq
 	if err := readJSON(r, &req); err != nil {
@@ -113,6 +134,12 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
 		req.Name = "node-" + time.Now().Format("0102-150405")
+	}
+	// 同名节点不允许重复创建：同一个宿主机重复接出多条记录会让节点列表混乱、虚机归属不清
+	if dup := s.nodeNameTaken(req.Name, ""); dup != nil {
+		writeErr(w, http.StatusConflict,
+			fmt.Sprintf("节点名 %s 已存在（%s），请换一个名称，或先在节点页删除旧记录", dup.Name, dup.ID))
+		return
 	}
 	if req.Mode != "listen" {
 		req.Mode = "dial"
@@ -188,6 +215,12 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	name, addr, mode := node.Name, node.ListenAddr, node.Mode
 	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
 		name = strings.TrimSpace(*req.Name)
+	}
+	// 改名同样不能与其它节点重名
+	if dup := s.nodeNameTaken(name, node.ID); dup != nil {
+		writeErr(w, http.StatusConflict,
+			fmt.Sprintf("节点名 %s 已存在（%s），请换一个名称", dup.Name, dup.ID))
+		return
 	}
 	if req.ListenAddr != nil {
 		addr = strings.TrimSpace(*req.ListenAddr)

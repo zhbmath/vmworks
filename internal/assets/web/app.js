@@ -695,7 +695,7 @@ function dcNodes() {
             ? `<table class="table"><thead><tr>
                 <th>${esc(t('nodes.name'))}</th><th>${esc(t('nodes.status'))}</th><th>${esc(t('nodes.platform'))}</th><th>${esc(t('nodes.host'))}</th>
                 <th>${esc(t('nodes.address'))}</th><th>${esc(t('nodes.cpu'))}</th><th>${esc(t('nodes.memory'))}</th>
-                <th>${esc(t('nodes.disk'))}</th><th>${esc(t('nodes.vms'))}</th><th>${esc(t('nodes.last_seen'))}</th>
+                <th>${esc(t('nodes.disk'))}</th><th>${esc(t('nodes.vms'))}</th><th>${esc(t('nodes.last_seen'))}</th><th>${esc(t('ui.actions'))}</th>
               </tr></thead><tbody>
               ${state.nodes
                 .map(
@@ -710,6 +710,7 @@ function dcNodes() {
                   <td class="small">${fmtGB(n.disk_free_gb)}</td>
                   <td class="small">${n.vm_count || 0}${n.vms_running ? ` <span class="mute">(${n.vms_running} ${esc(t('state.running'))})</span>` : ''}</td>
                   <td class="small mute">${esc(n.last_seen ? fmtAgo(n.last_seen) : '—')}</td>
+                  <td class="nowrap"><button class="btn btn-sm btn-danger" data-act="node-delete" data-id="${esc(n.id)}" data-name="${esc(n.name || '')}">${esc(t('action.delete'))}</button></td>
                 </tr>`
                 )
                 .join('')}
