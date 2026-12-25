@@ -22,6 +22,8 @@ const state = {
   sidebarW: 264,
   // sort 是节点树的排序方式：name=按名称，added=按加入时间（持久化在 localStorage）
   sort: 'name',
+  // tableSorts 保存各内容区 / 底部列表的表头排序，自动刷新后沿用
+  tableSorts: {},
 };
 
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -97,6 +99,89 @@ function fmtMem(mb) {
 function fmtGB(gb) {
   if (!gb && gb !== 0) return '—';
   return gb + ' GB';
+}
+
+/* ---------------- 表头排序 ---------------- */
+
+// tableSortValue 提取单元格的排序值；容量与时长换算成统一单位，避免 1 TB 排在 900 GB 前。
+function tableSortValue(row, col) {
+  const cell = row.cells[col];
+  const text = (cell ? cell.textContent : '').replace(/\s+/g, ' ').trim();
+  if (!text || text === '—') return { empty: true, text: '', num: NaN };
+  let num = NaN;
+  let m = text.match(/^(-?\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB|PB)$/i);
+  if (m) {
+    const units = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4, PB: 1024 ** 5 };
+    num = Number(m[1]) * units[m[2].toUpperCase()];
+  } else {
+    m = text.match(/^(-?\d+(?:\.\d+)?)(s|m|h|d)$/i);
+    if (m) num = Number(m[1]) * { s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase()];
+    else if (/^-?\d+(?:\.\d+)?$/.test(text)) num = Number(text);
+  }
+  return { empty: false, text, num };
+}
+
+// tableRowGroups 把存储池的展开详情行并入前一个主行，排序时详情不会脱离所属条目。
+function tableRowGroups(tbody) {
+  const groups = [];
+  Array.from(tbody.children).forEach((row) => {
+    if (row.tagName !== 'TR') return;
+    const detail = groups.length && row.cells.length === 1 && row.cells[0].colSpan > 1;
+    if (detail) groups[groups.length - 1].rows.push(row);
+    else groups.push({ main: row, rows: [row] });
+  });
+  groups.forEach((g, i) => {
+    g.index = i;
+  });
+  return groups;
+}
+
+function sortTable(table, col, dir) {
+  const tbody = table.tBodies[0];
+  if (!tbody) return;
+  const groups = tableRowGroups(tbody);
+  groups.forEach((g) => {
+    g.value = tableSortValue(g.main, col);
+  });
+  groups.sort((a, b) => {
+    if (a.value.empty || b.value.empty) {
+      if (a.value.empty && b.value.empty) return a.index - b.index;
+      return a.value.empty ? 1 : -1;
+    }
+    let cmp;
+    if (!Number.isNaN(a.value.num) && !Number.isNaN(b.value.num)) cmp = a.value.num - b.value.num;
+    else cmp = a.value.text.localeCompare(b.value.text, LANG === 'zh' ? 'zh-Hans-CN' : undefined, { numeric: true, sensitivity: 'base' });
+    if (!cmp) return a.index - b.index;
+    return dir === 'desc' ? -cmp : cmp;
+  });
+  groups.forEach((g) => g.rows.forEach((row) => tbody.appendChild(row)));
+}
+
+function updateTableSortIndicators(table) {
+  const conf = state.tableSorts[table.dataset.sortKey] || {};
+  Array.from(table.tHead ? table.tHead.rows[0].cells : []).forEach((th, i) => {
+    th.classList.toggle('sort-asc', conf.col === i && conf.dir === 'asc');
+    th.classList.toggle('sort-desc', conf.col === i && conf.dir === 'desc');
+  });
+}
+
+// applyTableSorts 给当前区域的全部列表加表头排序，并恢复自动刷新前的选择。
+function applyTableSorts(root, scope) {
+  if (!root) return;
+  $$('table.table', root).forEach((table, index) => {
+    if (!table.tHead || !table.tBodies.length) return;
+    const key = (scope || 'content') + ':' + state.sel.type + ':' + (state.sel.scope || '') + ':' + state.sel.id + ':' + state.tab + ':' + index;
+    table.dataset.sortKey = key;
+    Array.from(table.tHead.rows[0].cells).forEach((th) => {
+      const label = th.textContent.trim();
+      if (!label || label === t('ui.actions') || th.colSpan > 1) return;
+      th.classList.add('sortable');
+      th.title = t('ui.sort');
+    });
+    const conf = state.tableSorts[key];
+    if (conf) sortTable(table, conf.col, conf.dir);
+    updateTableSortIndicators(table);
+  });
 }
 
 async function api(path, opts) {
@@ -591,6 +676,7 @@ async function renderContent() {
     else if (type === 'backup') html = backupView();
     else html = settingsView();
     el.innerHTML = html;
+    applyTableSorts(el, 'content');
   } catch (e) {
     el.innerHTML = `<div class="empty">${esc(e.message || t('err.request'))}</div>`;
   }
@@ -2231,6 +2317,7 @@ function renderDock() {
           : `<div class="empty">${esc(t('events.empty'))}</div>`
       }
     </div>`;
+  applyTableSorts(el, 'dock:' + state.dock);
 }
 
 function nodeNameOf(id) {
@@ -3573,6 +3660,22 @@ document.addEventListener('click', async (ev) => {
     default:
       break;
   }
+});
+
+// 列表表头：第一次点击升序，再次点击降序；排序状态由 applyTableSorts 在刷新后恢复。
+document.addEventListener('click', (ev) => {
+  const th = ev.target.closest('table.table thead th.sortable');
+  if (!th) return;
+  const table = th.closest('table.table');
+  const key = table && table.dataset.sortKey;
+  if (!key) return;
+  ev.preventDefault();
+  const col = Array.from(th.parentElement.cells).indexOf(th);
+  const prev = state.tableSorts[key];
+  const dir = prev && prev.col === col && prev.dir === 'asc' ? 'desc' : 'asc';
+  state.tableSorts[key] = { col, dir };
+  sortTable(table, col, dir);
+  updateTableSortIndicators(table);
 });
 
 // 版本更新：切换检查周期（每天 / 每周 / 手动）；节点树排序方式
