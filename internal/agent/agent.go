@@ -267,10 +267,7 @@ func (a *Agent) session(ctx context.Context, ws *websocket.Conn) error {
 	go s.loop(ctx)
 
 	ws.SetReadLimit(16 << 20)
-	_ = ws.SetReadDeadline(time.Now().Add(heartbeatPongTTL))
-	ws.SetPongHandler(func(string) error {
-		return ws.SetReadDeadline(time.Now().Add(heartbeatPongTTL))
-	})
+	setupHeartbeat(ws, heartbeatPongTTL)
 	for {
 		mt, data, err := ws.ReadMessage()
 		if err != nil {
@@ -352,6 +349,20 @@ func (s *session) sendBinary(b []byte) {
 	case s.out <- outMsg{mt: websocket.BinaryMessage, data: b}:
 	case <-s.closed:
 	}
+}
+
+// setupHeartbeat 绑定读超时与 ping / pong 处理：服务端每 30s 下发控制帧 ping，
+// 收到 ping 或 pong 都续期读超时。只依赖 PongHandler 会漏掉 ping（gorilla 内部处理
+// 控制帧，不会返回给 ReadMessage），空闲 120s 后连接会被本端读超时掐断。
+func setupHeartbeat(ws *websocket.Conn, ttl time.Duration) {
+	_ = ws.SetReadDeadline(time.Now().Add(ttl))
+	ws.SetPongHandler(func(string) error {
+		return ws.SetReadDeadline(time.Now().Add(ttl))
+	})
+	ws.SetPingHandler(func(appData string) error {
+		_ = ws.SetReadDeadline(time.Now().Add(ttl))
+		return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(10*time.Second))
+	})
 }
 
 func (s *session) loop(ctx context.Context) {

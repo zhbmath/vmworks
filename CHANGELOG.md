@@ -6,6 +6,17 @@
 > 升级提示：服务端与 agent 均默认开启自动升级（v0.4.0 起 agent、v0.5.0 起服务端）。
 > 从更早版本首次升级时，仍需手工替换一次二进制（旧版本没有自动升级逻辑）。
 
+## v0.7.55 (2026-12-25)
+
+**修复 agent 每 2 分钟掉线重连的问题**
+- 现象：所有节点稳定地每 120 秒断开一次、约 1 秒后重连，事件日志大量 `node.offline` / `node.online`（每节点约 30 对/小时），跨 2 分钟边界的远程终端、端口转发隧道、长 exec 会被打断。
+- 根因：服务端空发控制帧 ping（30s 一次），但 agent 只注册了 `PongHandler`；gorilla 内部消化控制帧不返回给 `ReadMessage`，而 agent 自己从不发 ping、服务端也不发控制帧 pong，因此读超时（120s）无人续期，连接被 agent 自己掐断。
+- 修复：新增 `setupHeartbeat()`，在 `PingHandler` 中续期读超时并回 pong；ping / pong 任一到达都会刷新 120s 超时。
+- 新增回归测试 `TestHeartbeatPingKeepsSessionAlive`：服务端只发 ping 不发数据，客户端存活需超过 4 倍 TTL（旧实现会以 `i/o timeout` 失败）。
+- 该修复在 agent 侧，节点需升级到 v0.7.55 的 agent 后生效。
+
+---
+
 ## v0.7.54 (2026-12-25)
 
 **虚机列表的节点列标记 PVE 平台**
