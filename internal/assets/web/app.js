@@ -834,7 +834,7 @@ function vmsTable(list) {
         return `<tr class="clickable" data-act="sel-vm" data-id="${esc(v.id)}">
           <td><strong>${esc(v.name)}</strong>${v.template ? ` <span class="badge badge-paused">${esc(t('vms.template'))}</span>` : ''}${v.ext_id ? ` <span class="small mute mono">#${esc(v.ext_id)}</span>` : ''}</td>
           <td>${vmStateBadge(v.state)}</td>
-          <td class="small"><span class="mono">${esc(v.node_name || '')}</span>
+          <td class="small"><span class="mono">${esc(v.node_name || '')}</span>${pveTag(v.node_id)}
             ${v.node_online ? '' : `<span class="small mute">(${esc(t('status.offline'))})</span>`}</td>
           <td class="small">${v.vcpus || '—'}</td>
           <td class="small">${fmtMem(v.memory_mb)}</td>
@@ -2347,6 +2347,13 @@ function platformBadge(h, small) {
   if (p === 'libvirt') return `<span class="badge badge-running"${style}>${esc(t('platform.libvirt'))}</span>`;
   if (p === 'error') return `<span class="badge badge-error"${style}>${esc(t('platform.error'))}</span>`;
   return `<span class="badge badge-offline"${style}>${esc(t('platform.none'))}</span>`;
+}
+
+// pveTag 在虚机列表的节点列标记 PVE 平台；libvirt 属默认平台，不加额外标签。
+function pveTag(nodeID) {
+  const n = state.nodes.find((x) => x.id === nodeID);
+  if (!n || String(n.hypervisor || '').toLowerCase() !== 'pve') return '';
+  return platformBadge('pve', true);
 }
 
 function vmStateBadge(s) {
