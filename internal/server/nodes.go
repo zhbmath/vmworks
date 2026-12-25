@@ -138,7 +138,7 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	// 同名节点不允许重复创建：同一个宿主机重复接出多条记录会让节点列表混乱、虚机归属不清
 	if dup := s.nodeNameTaken(req.Name, ""); dup != nil {
 		writeErr(w, http.StatusConflict,
-			fmt.Sprintf("节点名 %s 已存在（%s），请换一个名称，或先在节点页删除旧记录", dup.Name, dup.ID))
+			"节点名 %s 已存在（%s），请换一个名称，或先在节点页删除旧记录", dup.Name, dup.ID)
 		return
 	}
 	if req.Mode != "listen" {
@@ -219,7 +219,7 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	// 改名同样不能与其它节点重名
 	if dup := s.nodeNameTaken(name, node.ID); dup != nil {
 		writeErr(w, http.StatusConflict,
-			fmt.Sprintf("节点名 %s 已存在（%s），请换一个名称", dup.Name, dup.ID))
+			"节点名 %s 已存在（%s），请换一个名称", dup.Name, dup.ID)
 		return
 	}
 	if req.ListenAddr != nil {
