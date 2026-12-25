@@ -354,12 +354,16 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
   border-bottom: 1px solid var(--border);
   background: var(--panel);
   flex: none;
+  white-space: nowrap;
 }
-.sidebar-head .btn { margin-left: auto; }
+.sidebar-head .btn { margin-left: auto; flex: none; }
 .sidebar-head .tree-sort {
   margin-left: auto;
+  width: 76px;
+  min-width: 0;
+  flex: 0 1 76px;
   height: 20px;
-  padding: 0 2px;
+  padding: 0 1px;
   font-size: 11px;
   color: var(--text-dim);
   background: var(--panel);

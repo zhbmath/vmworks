@@ -375,7 +375,7 @@ func (s *Server) handleNodeInventory(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, map[string]bool{"ok": true})
 }
 
-// handleNodeStorage 在节点上新建存储池（libvirt: virsh pool-define-as；PVE: pvesm add dir）。
+// handleNodeStorage 在节点上新建本地或共享存储（libvirt: virsh；PVE: pvesm）。
 func (s *Server) handleNodeStorage(w http.ResponseWriter, r *http.Request) {
 	node, err := s.st.GetNode(r.PathValue("id"))
 	if err != nil || !userNodeAllowed(s.currentUser(r), node.ID) {

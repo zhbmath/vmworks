@@ -129,12 +129,12 @@ type VM struct {
 	OS        string `json:"os"`
 	Autostart bool   `json:"autostart"`
 	// Template 表示该虚机是平台模板（PVE 的 template: 1），只读标记，避免误操作。
-	Template   bool      `json:"template,omitempty"`
-	Disks      []string  `json:"disks,omitempty"`    // 磁盘文件路径（不含光驱）
-	Networks   []string  `json:"networks,omitempty"` // 挂载的网桥设备名或 libvirt 网络名
-	NICs       []NIC     `json:"nics,omitempty"`     // 网卡明细：型号 / MAC / 网桥
-	QGA        bool      `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
-	QGARunning bool      `json:"qga_running"`        // guest 内 agent 是否真的在运行（guest-ping 通）
+	Template   bool     `json:"template,omitempty"`
+	Disks      []string `json:"disks,omitempty"`    // 磁盘文件路径（不含光驱）
+	Networks   []string `json:"networks,omitempty"` // 挂载的网桥设备名或 libvirt 网络名
+	NICs       []NIC    `json:"nics,omitempty"`     // 网卡明细：型号 / MAC / 网桥
+	QGA        bool     `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
+	QGARunning bool     `json:"qga_running"`        // guest 内 agent 是否真的在运行（guest-ping 通）
 	// QGAVersion 是 guest 内 qemu-guest-agent 的版本（来自 guest-info），拿不到时为空。
 	QGAVersion string    `json:"qga_version,omitempty"`
 	HostDevs   []HostDev `json:"hostdevs,omitempty"` // 直通给虚机的宿主机设备（PCI 显卡等）
@@ -221,7 +221,7 @@ type Volume struct {
 // Pool 是宿主机上的存储（libvirt 存储池或探测到的本地目录 / LVM / NFS）。
 type Pool struct {
 	Name       string   `json:"name"`
-	Type       string   `json:"type"`   // dir / logical / netfs / fs / iscsi / disk
+	Type       string   `json:"type"`   // dir / logical / netfs / fs / iscsi / scsi / disk
 	Target     string   `json:"target"` // 目录或挂载点
 	Source     string   `json:"source,omitempty"`
 	State      string   `json:"state"`
@@ -321,11 +321,19 @@ type VMGraphics struct {
 	Port int    `json:"port,omitempty"` // 显式端口；留空表示自动分配
 }
 
-// StorageCreateReq 是新建节点存储池的请求（dir=目录，logical=LVM 卷组）。
+// StorageCreateReq 是新建节点存储池的请求。
+// dir/logical 使用 Target；NFS/iSCSI 另带服务器与导出路径/IQN；FC 使用 HBA 的 WWNN/WWPN，
+// PVE 的 FC 通过已有 FC 卷组（SourceName）创建 LVM 存储。
 type StorageCreateReq struct {
-	Name   string `json:"name"`
-	Type   string `json:"type"`
-	Target string `json:"target"`
+	Name         string `json:"name"`
+	Type         string `json:"type"`
+	Target       string `json:"target"`
+	SourceHost   string `json:"source_host,omitempty"`
+	SourcePath   string `json:"source_path,omitempty"`
+	SourceDevice string `json:"source_device,omitempty"`
+	SourceName   string `json:"source_name,omitempty"`
+	AdapterWWNN  string `json:"adapter_wwnn,omitempty"`
+	AdapterWWPN  string `json:"adapter_wwpn,omitempty"`
 }
 
 // StorageCreateResp 是新建存储池的结果。

@@ -735,20 +735,21 @@ function vmsTable(list) {
   return `<div class="table-wrap"><table class="table"><thead><tr>
       <th>${esc(t('vms.name'))}</th><th>${esc(t('vms.state'))}</th><th>${esc(t('vms.node'))}</th>
       <th>${esc(t('vms.vcpus'))}</th><th>${esc(t('vms.memory'))}</th><th>${esc(t('vms.ip'))}</th>
-      <th>${esc(t('vms.owner'))}</th><th>${esc(t('vms.qga_version'))}</th>
+      <th>${esc(t('vms.os'))}</th><th>${esc(t('vms.owner'))}</th><th>${esc(t('vms.qga_version'))}</th>
       <th style="width:210px">${esc(t('vms.actions'))}</th>
     </tr></thead><tbody>
     ${list
       .map((v) => {
         const running = String(v.state || '').toLowerCase() === 'running';
         return `<tr class="clickable" data-act="sel-vm" data-id="${esc(v.id)}">
-          <td><strong>${esc(v.name)}</strong>${v.template ? ` <span class="badge badge-paused">${esc(t('vms.template'))}</span>` : ''}${v.ext_id ? ` <span class="small mute mono">#${esc(v.ext_id)}</span>` : ''}${v.os ? ` <span class="small mute">${esc(v.os)}</span>` : ''}</td>
+          <td><strong>${esc(v.name)}</strong>${v.template ? ` <span class="badge badge-paused">${esc(t('vms.template'))}</span>` : ''}${v.ext_id ? ` <span class="small mute mono">#${esc(v.ext_id)}</span>` : ''}</td>
           <td>${vmStateBadge(v.state)}</td>
           <td class="small"><span class="mono">${esc(v.node_name || '')}</span>
             ${v.node_online ? '' : `<span class="small mute">(${esc(t('status.offline'))})</span>`}</td>
           <td class="small">${v.vcpus || '—'}</td>
           <td class="small">${fmtMem(v.memory_mb)}</td>
           <td class="mono small">${esc(v.ip || '—')}</td>
+          <td class="small">${esc(v.os || '—')}</td>
           <td class="small">${
             v.owner
               ? `<span class="badge badge-running">${esc(t('vms.owner_assigned'))}</span> <span class="mono">${esc(v.owner)}</span>`
@@ -776,9 +777,13 @@ function vmsTable(list) {
 const POOL_TYPE_LABEL = {
   dir: 'pool.type_dir',
   logical: 'pool.type_lvm',
+  lvm: 'pool.type_lvm',
+  lvmthin: 'pool.type_lvm',
   netfs: 'pool.type_nfs',
+  nfs: 'pool.type_nfs',
   fs: 'pool.type_fs',
   iscsi: 'pool.type_iscsi',
+  scsi: 'pool.type_fc',
   disk: 'pool.type_disk',
 };
 
@@ -814,12 +819,180 @@ function openStorageModal(nodeId) {
   if (el) el.focus();
 }
 
+// openSharedStorageModal 在数据中心为一个或多个节点配置同一种共享存储。
+function openSharedStorageModal() {
+  const nodes = state.nodes.filter((n) => n.online);
+  if (!nodes.length) {
+    toast(t('pool.shared_no_nodes'), true);
+    return;
+  }
+  openModal({
+    title: t('pool.shared_add'),
+    wide: true,
+    body: `
+      <div class="field"><label>${esc(t('pool.name'))}</label><input type="text" id="shared-name" placeholder="shared01" autocomplete="off" /></div>
+      <div class="field"><label>${esc(t('pool.type'))}</label>
+        <select id="shared-type">
+          <option value="nfs">NFS</option>
+          <option value="iscsi">iSCSI</option>
+          <option value="fc">${esc(t('pool.type_fc'))}</option>
+        </select>
+      </div>
+      <div class="field"><label>${esc(t('pool.shared_nodes'))}</label>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:7px">
+          ${nodes
+            .map(
+              (n) => `<label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" class="shared-node" value="${esc(
+                n.id
+              )}" data-platform="${esc(n.hypervisor || '')}" /><span>${esc(n.name)} · ${esc(n.hypervisor || '—')}</span></label>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <p class="hint" id="shared-type-hint"></p>
+      <div id="shared-nfs-fields">
+        <div class="field"><label>${esc(t('pool.shared_server'))}</label><input type="text" id="shared-nfs-host" class="mono" placeholder="10.0.0.8" autocomplete="off" /></div>
+        <div class="field"><label>${esc(t('pool.shared_export'))}</label><input type="text" id="shared-nfs-path" class="mono" placeholder="/export/vms" autocomplete="off" /></div>
+        <div class="field"><label>${esc(t('pool.shared_mount'))}</label><input type="text" id="shared-nfs-target" class="mono" value="/mnt/pve/shared01" autocomplete="off" /></div>
+      </div>
+      <div id="shared-iscsi-fields" class="hidden">
+        <div class="field"><label>${esc(t('pool.shared_portal'))}</label><input type="text" id="shared-iscsi-host" class="mono" placeholder="10.0.0.9:3260" autocomplete="off" /></div>
+        <div class="field"><label>${esc(t('pool.shared_iqn'))}</label><input type="text" id="shared-iscsi-iqn" class="mono" placeholder="iqn.2026-01.example:shared01" autocomplete="off" /></div>
+        <div class="field"><label>${esc(t('pool.shared_device_path'))}</label><input type="text" id="shared-iscsi-target" class="mono" value="/dev/disk/by-path" autocomplete="off" /></div>
+      </div>
+      <div id="shared-fc-libvirt-fields" class="hidden">
+        <div class="field"><label>${esc(t('pool.shared_wwnn'))}</label><input type="text" id="shared-fc-wwnn" class="mono" placeholder="20000024ff123456" autocomplete="off" /></div>
+        <div class="field"><label>${esc(t('pool.shared_wwpn'))}</label><input type="text" id="shared-fc-wwpn" class="mono" placeholder="21000024ff123456" autocomplete="off" /></div>
+        <div class="field"><label>${esc(t('pool.shared_device_path'))}</label><input type="text" id="shared-fc-target" class="mono" value="/dev/disk/by-path" autocomplete="off" /></div>
+      </div>
+      <div id="shared-fc-pve-fields" class="hidden">
+        <div class="field"><label>${esc(t('pool.shared_vg'))}</label><input type="text" id="shared-fc-vg" class="mono" placeholder="vg_fc" autocomplete="off" /></div>
+      </div>
+      <pre id="shared-result" class="hidden" style="white-space:pre-wrap;max-height:180px;overflow:auto"></pre>`,
+    footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
+      <button class="btn btn-primary" data-act="storage-shared-save">${esc(t('action.save'))}</button>`,
+  });
+  updateSharedStorageFields();
+  const el = $('#shared-name');
+  if (el) el.focus();
+}
+
+// updateSharedStorageFields 只展示当前类型、当前所选平台需要的参数。
+function updateSharedStorageFields() {
+  const typeEl = $('#shared-type');
+  if (!typeEl) return;
+  const type = typeEl.value;
+  const selected = $$('.shared-node:checked');
+  const hasLibvirt = !selected.length || selected.some((el) => el.dataset.platform !== 'pve');
+  const hasPVE = !selected.length || selected.some((el) => el.dataset.platform === 'pve');
+  const show = (id, visible) => {
+    const el = $('#' + id);
+    if (el) el.classList.toggle('hidden', !visible);
+  };
+  show('shared-nfs-fields', type === 'nfs');
+  show('shared-iscsi-fields', type === 'iscsi');
+  show('shared-fc-libvirt-fields', type === 'fc' && hasLibvirt);
+  show('shared-fc-pve-fields', type === 'fc' && hasPVE);
+  const hint = $('#shared-type-hint');
+  if (hint) hint.textContent = t('pool.shared_' + type + '_hint');
+}
+
+// saveSharedStorage 逐节点下发，部分失败时保留失败节点，避免重试重复创建成功项。
+async function saveSharedStorage() {
+  const val = (id) => {
+    const el = $('#' + id);
+    return el ? el.value.trim() : '';
+  };
+  const name = val('shared-name');
+  const type = val('shared-type') || 'nfs';
+  const selected = $$('.shared-node:checked');
+  if (!name || !selected.length) {
+    toast(t('pool.shared_required'), true);
+    return;
+  }
+  const body = { name, type, target: '' };
+  if (type === 'nfs') {
+    body.source_host = val('shared-nfs-host');
+    body.source_path = val('shared-nfs-path');
+    body.target = val('shared-nfs-target') || '/mnt/pve/' + name;
+    if (!body.source_host || !body.source_path) {
+      toast(t('pool.shared_required'), true);
+      return;
+    }
+  } else if (type === 'iscsi') {
+    body.source_host = val('shared-iscsi-host');
+    body.source_device = val('shared-iscsi-iqn');
+    body.target = val('shared-iscsi-target') || '/dev/disk/by-path';
+    if (!body.source_host || !body.source_device) {
+      toast(t('pool.shared_required'), true);
+      return;
+    }
+  } else {
+    body.adapter_wwnn = val('shared-fc-wwnn');
+    body.adapter_wwpn = val('shared-fc-wwpn');
+    body.source_name = val('shared-fc-vg');
+    body.target = val('shared-fc-target') || '/dev/disk/by-path';
+    const needLibvirt = selected.some((el) => el.dataset.platform !== 'pve');
+    const needPVE = selected.some((el) => el.dataset.platform === 'pve');
+    if ((needLibvirt && (!body.adapter_wwnn || !body.adapter_wwpn)) || (needPVE && !body.source_name)) {
+      toast(t('pool.shared_required'), true);
+      return;
+    }
+  }
+  const btn = $('[data-act="storage-shared-save"]');
+  if (btn) btn.disabled = true;
+  const failures = [];
+  const succeeded = [];
+  for (const el of selected) {
+    const node = state.nodes.find((n) => n.id === el.value) || {};
+    try {
+      const r = await api('/api/nodes/' + el.value + '/storage', { method: 'POST', body });
+      if (r.exit_code !== 0) failures.push((node.name || el.value) + ': ' + ((r.output || '').trim() || 'exit ' + r.exit_code));
+      else succeeded.push(el.value);
+    } catch (e) {
+      failures.push((node.name || el.value) + ': ' + e.message);
+    }
+  }
+  if (btn) btn.disabled = false;
+  if (!failures.length) {
+    closeModal();
+    toast(t('pool.shared_added'));
+  } else {
+    $$('.shared-node').forEach((el) => {
+      if (succeeded.includes(el.value)) {
+        el.checked = false;
+        el.disabled = true;
+      }
+    });
+    updateSharedStorageFields();
+    const result = $('#shared-result');
+    if (result) {
+      result.classList.remove('hidden');
+      result.textContent = failures.join('\n');
+    }
+    toast(t('pool.shared_partial'), true, 8000);
+  }
+  setTimeout(async () => {
+    try {
+      await loadAll();
+    } catch (e) {}
+    render();
+  }, 1200);
+}
+
 // storageView 按层级展示存储：dc=全部节点汇总，node=单节点，vm=该虚机的磁盘。
 function storageView(scope, id) {
   scope = scope || 'dc';
   if (scope === 'vm') return vmStorageView(id);
   const groups = scope === 'node' ? state.assets.filter((a) => a.node_id === id) : state.assets;
-  if (!groups.length) return `<div class="empty">${esc(t('assets.empty'))}</div>`;
+  const hasOnline = state.nodes.some((n) => n.online);
+  const dcHeader =
+    scope === 'dc'
+      ? `<div class="panel" style="margin-bottom:12px"><div class="panel-head">${esc(t('pool.shared_title'))}<div class="spacer"></div>
+          <button class="btn btn-sm btn-primary" data-act="storage-shared-add" ${hasOnline ? '' : `disabled title="${esc(t('pool.shared_no_nodes'))}"`}>+ ${esc(t('pool.shared_add'))}</button></div>
+          <div class="panel-body"><p class="hint" style="margin:0">${esc(t('pool.shared_hint'))}</p></div></div>`
+      : '';
+  if (!groups.length) return dcHeader + `<div class="empty">${esc(t('assets.empty'))}</div>`;
   const panels = groups
     .map((g) => {
       const pools = (g.pools || []).filter((p) => p.type !== 'std');
@@ -910,7 +1083,7 @@ function storageView(scope, id) {
       </div>`;
     })
     .join('');
-  return `<p class="hint" style="margin:0 0 10px">${esc(t('pool.hint'))}</p>${panels}`;
+  return dcHeader + `<p class="hint" style="margin:0 0 10px">${esc(t('pool.hint'))}</p>${panels}`;
 }
 
 // vmStorageView 展示单台虚机的磁盘，并把磁盘路径映射回所在节点的存储池卷。
@@ -3132,6 +3305,12 @@ document.addEventListener('click', async (ev) => {
       }
       break;
     }
+    case 'storage-shared-add':
+      openSharedStorageModal();
+      break;
+    case 'storage-shared-save':
+      await saveSharedStorage();
+      break;
     case 'storage-add':
       openStorageModal(id);
       break;
@@ -3399,6 +3578,7 @@ document.addEventListener('click', async (ev) => {
 // 版本更新：切换检查周期（每天 / 每周 / 手动）；节点树排序方式
 document.addEventListener('change', (ev) => {
   if (ev.target && ev.target.id === 'update-mode') setUpdateMode(ev.target.value);
+  if (ev.target && (ev.target.id === 'shared-type' || ev.target.classList.contains('shared-node'))) updateSharedStorageFields();
   if (ev.target && ev.target.id === 'tree-sort') {
     state.sort = ev.target.value === 'added' ? 'added' : 'name';
     try {
