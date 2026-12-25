@@ -2087,8 +2087,9 @@ function vmStateBadge(s) {
 
 function select(type, id, scope) {
   const scoped = type === 'storage' || type === 'network';
-  // 虚机之间切换时保留当前标签页（例如在「硬件」页点另一台虚机，仍停在硬件页）
-  const keepTab = type === 'vm' && state.sel.type === 'vm' && TABS.vm.indexOf(state.tab) >= 0;
+  // 同类型之间切换时保留当前标签页：节点→节点、虚机→虚机都不要再跳回「概要」
+  // （例如在「虚拟机」页点另一个节点，应该继续看虚拟机列表）
+  const keepTab = type === state.sel.type && (TABS[type] || []).indexOf(state.tab) >= 0;
   state.sel = { type, id: id || '' };
   if (scoped) state.sel.scope = scope || 'dc';
   state.tab = keepTab ? state.tab : 'summary';
