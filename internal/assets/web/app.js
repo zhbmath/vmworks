@@ -627,8 +627,12 @@ function toolbarHTML() {
       <button class="btn btn-primary btn-sm" data-act="add-node">+ ${esc(t('nodes.add'))}</button>`;
   }
   if (t2 === 'storage' || t2 === 'network') {
+    const shared =
+      t2 === 'storage' && (state.sel.scope || 'dc') === 'dc'
+        ? `<button class="btn btn-primary btn-sm" data-act="storage-shared-add" ${state.nodes.some((n) => n.online) ? '' : `disabled title="${esc(t('pool.shared_no_nodes'))}"`}>+ ${esc(t('pool.shared_add'))}</button>`
+        : '';
     return `<button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>
-      <button class="btn btn-sm" data-act="refresh-assets">${esc(t('assets.probe'))}</button>`;
+      <button class="btn btn-sm" data-act="refresh-assets">${esc(t('assets.probe'))}</button>${shared}`;
   }
   if (t2 === 'backup') {
     return `<button class="btn btn-sm" data-act="refresh">${esc(t('action.refresh'))}</button>`;
@@ -1071,14 +1075,7 @@ function storageView(scope, id) {
   scope = scope || 'dc';
   if (scope === 'vm') return vmStorageView(id);
   const groups = scope === 'node' ? state.assets.filter((a) => a.node_id === id) : state.assets;
-  const hasOnline = state.nodes.some((n) => n.online);
-  const dcHeader =
-    scope === 'dc'
-      ? `<div class="panel" style="margin-bottom:12px"><div class="panel-head">${esc(t('pool.shared_title'))}<div class="spacer"></div>
-          <button class="btn btn-sm btn-primary" data-act="storage-shared-add" ${hasOnline ? '' : `disabled title="${esc(t('pool.shared_no_nodes'))}"`}>+ ${esc(t('pool.shared_add'))}</button></div>
-          <div class="panel-body"><p class="hint" style="margin:0">${esc(t('pool.shared_hint'))}</p></div></div>`
-      : '';
-  if (!groups.length) return dcHeader + `<div class="empty">${esc(t('assets.empty'))}</div>`;
+  if (!groups.length) return `<div class="empty">${esc(t('assets.empty'))}</div>`;
   const panels = groups
     .map((g) => {
       const pools = (g.pools || []).filter((p) => p.type !== 'std');
@@ -1169,7 +1166,7 @@ function storageView(scope, id) {
       </div>`;
     })
     .join('');
-  return dcHeader + `<p class="hint" style="margin:0 0 10px">${esc(t('pool.hint'))}</p>${panels}`;
+  return `<p class="hint" style="margin:0 0 10px">${esc(t('pool.hint'))}</p>${panels}`;
 }
 
 // vmStorageView 展示单台虚机的磁盘，并把磁盘路径映射回所在节点的存储池卷。
