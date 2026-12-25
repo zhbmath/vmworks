@@ -693,7 +693,7 @@ function dcNodes() {
         ${
           state.nodes.length
             ? `<table class="table"><thead><tr>
-                <th>${esc(t('nodes.name'))}</th><th>${esc(t('nodes.status'))}</th><th>${esc(t('nodes.platform'))}</th><th>${esc(t('nodes.host'))}</th>
+                <th>${esc(t('nodes.name'))}</th><th>${esc(t('nodes.status'))}</th><th>${esc(t('nodes.agent_version'))}</th><th>${esc(t('nodes.platform'))}</th><th>${esc(t('nodes.host'))}</th>
                 <th>${esc(t('nodes.address'))}</th><th>${esc(t('nodes.cpu'))}</th><th>${esc(t('nodes.memory'))}</th>
                 <th>${esc(t('nodes.disk'))}</th><th>${esc(t('nodes.vms'))}</th><th>${esc(t('nodes.last_seen'))}</th><th>${esc(t('ui.actions'))}</th>
               </tr></thead><tbody>
@@ -702,6 +702,7 @@ function dcNodes() {
                   (n) => `<tr class="clickable" data-act="sel-node" data-id="${esc(n.id)}">
                   <td><strong>${esc(n.name)}</strong>${n.mode === 'listen' ? ` <span class="small mute">(${esc(t('nodes.mode_listen'))})</span>` : ''}</td>
                   <td>${nodeStatusBadge(n)}</td>
+                  <td class="small mono nowrap">${nodeAgentVersionCell(n)}</td>
                   <td>${platformBadge(n.hypervisor)}</td>
                   <td class="mono small">${esc(n.hostname || '—')}</td>
                   <td class="mono small">${esc(n.address || '—')}</td>
@@ -2062,6 +2063,15 @@ function nodeStatusBadge(n) {
   if (n.online) return `<span class="badge badge-online">${esc(t('status.online'))}</span>`;
   if (n.status === 'pending') return `<span class="badge badge-pending">${esc(t('status.pending'))}</span>`;
   return `<span class="badge badge-offline">${esc(t('status.offline'))}</span>`;
+}
+
+// nodeAgentVersionCell 渲染节点列表里的 agent 版本列；与服务端版本不一致时补一个提示徽标。
+function nodeAgentVersionCell(n) {
+  const ver = n.agent_version || '';
+  if (!ver) return `<span class="mute">${esc(t('nodes.agent_unknown'))}</span>`;
+  const server = (state.meta && state.meta.version) || '';
+  const stale = server && server !== 'dev' && ver !== server;
+  return `${esc(ver)}${stale ? ` <span class="badge badge-paused" title="${esc(t('nodes.agent_stale'))}">!</span>` : ''}`;
 }
 
 // platformBadge 标记节点所属虚拟化平台：PVE / libvirt / 未检测到（或采集异常）；small 用于树上的紧凑徽标。
