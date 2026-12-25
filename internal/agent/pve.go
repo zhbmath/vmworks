@@ -89,6 +89,7 @@ func pveVMDetail(ctx context.Context, item pveVM) protocol.VM {
 			if info, _ := pveAgentOSInfo(ctx, item.VMID); info != "" {
 				v.OS = info
 			}
+			v.QGAVersion = pveAgentVersion(ctx, item.VMID)
 		}
 		if v.IP == "" && v.QGA {
 			v.IP = pveAgentIP(ctx, item.VMID)
@@ -879,6 +880,17 @@ func pveAgentOSInfo(ctx context.Context, vmid int) (string, string) {
 		return "", ""
 	}
 	return parseOSInfo(out)
+}
+
+// pveAgentVersion 通过 qm agent info（guest-info）读取 guest 内 qemu-guest-agent 版本。
+func pveAgentVersion(ctx context.Context, vmid int) string {
+	cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	out, err := runPVE(cctx, "qm", "agent", strconv.Itoa(vmid), "info")
+	if err != nil {
+		return ""
+	}
+	return parseQGAVersion(out)
 }
 
 // neighborIP 通过宿主机邻居表（ARP）按 MAC 反查 IPv4，用于没有 qemu-guest-agent 的虚机。

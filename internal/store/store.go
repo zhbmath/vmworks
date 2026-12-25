@@ -221,6 +221,9 @@ type VM struct {
 	RustdeskPass string             `json:"rustdesk_password"`
 	QGA          bool               `json:"qga"`
 	QGARunning   bool               `json:"qga_running"`
+	QGAVersion   string             `json:"qga_version"`
+	// Owner 是绑定到这台虚机的终端用户（手工分配，agent 上报不会覆盖），空表示未分配。
+	Owner        string             `json:"owner"`
 	Disks        []string           `json:"disks"`
 	HostDevs     []protocol.HostDev `json:"hostdevs"`
 	NICs         []protocol.NIC     `json:"nics"`
@@ -304,6 +307,9 @@ func migrate(db *sql.DB) error {
 		{"nics", "TEXT NOT NULL DEFAULT ''"},
 		{"template", "INTEGER NOT NULL DEFAULT 0"},
 		{"created_at", "INTEGER NOT NULL DEFAULT 0"},
+		// owner 是绑定的终端用户（手工分配），qga_version 是 guest 内 qemu-guest-agent 版本
+		{"owner", "TEXT NOT NULL DEFAULT ''"},
+		{"qga_version", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range cols {
 		if _, err := db.Exec(`ALTER TABLE vms ADD COLUMN ` + c.name + ` ` + c.typ); err != nil &&
@@ -637,7 +643,7 @@ const vmColumns = `id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port
 	ssh_user,ssh_port,rdp_port,spice_port,rustdesk_id,
 	ssh_host,ssh_password,vnc_user,vnc_host,vnc_password,spice_user,spice_host,spice_password,
 	rdp_host,rdp_user,rdp_password,rustdesk_host,rustdesk_port,rustdesk_password,
-	qga,qga_running,disks,hostdevs,nics,notes,created_at,updated_at`
+	qga,qga_running,qga_version,owner,disks,hostdevs,nics,notes,created_at,updated_at`
 
 func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 	v := &VM{}
@@ -648,7 +654,7 @@ func scanVM(sc interface{ Scan(...any) error }) (*VM, error) {
 		&v.RustdeskID, &v.SSHHost, &v.SSHPass, &v.VNCUser, &v.VNCHost, &v.VNCPass,
 		&v.SpiceUser, &v.SpiceHost, &v.SpicePass,
 		&v.RDPHost, &v.RDPUser, &v.RDPPass, &v.RustdeskHost, &v.RustdeskPort, &v.RustdeskPass,
-		&qga, &qgaRunning, &disks, &hostdevs, &nics, &v.Notes, &v.CreatedAt, &v.UpdatedAt)
+		&qga, &qgaRunning, &v.QGAVersion, &v.Owner, &disks, &hostdevs, &nics, &v.Notes, &v.CreatedAt, &v.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -675,8 +681,8 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 	for _, v := range vms {
 		id := VMID(nodeID, v.Name)
 		keep[id] = true
-		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,template,qga,qga_running,disks,hostdevs,nics,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO vms(id,node_id,name,uuid,ext_id,state,vcpus,memory_mb,ip,vnc_port,os,autostart,template,qga,qga_running,qga_version,disks,hostdevs,nics,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET
 				uuid=excluded.uuid, ext_id=excluded.ext_id, state=excluded.state, vcpus=excluded.vcpus,
 				memory_mb=excluded.memory_mb,
@@ -687,11 +693,13 @@ func (s *Store) UpsertVMs(nodeID string, vms []protocol.VM) error {
 				os=CASE WHEN vms.os='' THEN excluded.os ELSE vms.os END,
 				autostart=excluded.autostart, template=excluded.template,
 				qga=excluded.qga, qga_running=excluded.qga_running,
+				-- qga 版本：虚机停机时采集不到，保留上一次的值
+				qga_version=CASE WHEN excluded.qga_version<>'' THEN excluded.qga_version ELSE vms.qga_version END,
 				disks=excluded.disks, hostdevs=excluded.hostdevs, nics=excluded.nics,
 				updated_at=excluded.updated_at`,
 			id, nodeID, v.Name, v.UUID, v.ExtID, v.State, v.VCPUs, v.MemoryMB, v.IP, v.VNCPort, v.OS,
-			boolInt(v.Autostart), boolInt(v.Template), boolInt(v.QGA), boolInt(v.QGARunning), encodeStrings(v.Disks),
-			encodeHostDevs(v.HostDevs), encodeNICs(v.NICs), ts, ts)
+			boolInt(v.Autostart), boolInt(v.Template), boolInt(v.QGA), boolInt(v.QGARunning), v.QGAVersion,
+			encodeStrings(v.Disks), encodeHostDevs(v.HostDevs), encodeNICs(v.NICs), ts, ts)
 		if err != nil {
 			return err
 		}
@@ -765,6 +773,8 @@ type VMConnPatch struct {
 	SpicePort  *int    `json:"spice_port"`
 	RustdeskID *string `json:"rustdesk_id"`
 	Notes      *string `json:"notes"`
+	// Owner 是绑定的终端用户（为将来的终端/客户端管理预留），传空字符串表示解除绑定。
+	Owner *string `json:"owner"`
 
 	SSHHost      *string `json:"ssh_host"`
 	SSHPass      *string `json:"ssh_password"`
@@ -819,6 +829,9 @@ func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
 	if p.Notes != nil {
 		cur.Notes = *p.Notes
 	}
+	if p.Owner != nil {
+		cur.Owner = strings.TrimSpace(*p.Owner)
+	}
 	if p.SSHHost != nil {
 		cur.SSHHost = strings.TrimSpace(*p.SSHHost)
 	}
@@ -865,12 +878,12 @@ func (s *Store) UpdateVMConn(id string, p VMConnPatch) (*VM, error) {
 		cur.RustdeskPass = *p.RustdeskPass
 	}
 	_, err = s.db.Exec(`UPDATE vms SET ip=?,os=?,ssh_user=?,ssh_port=?,rdp_port=?,spice_port=?,
-		rustdesk_id=?,notes=?,
+		rustdesk_id=?,notes=?,owner=?,
 		ssh_host=?,ssh_password=?,vnc_user=?,vnc_host=?,vnc_port=?,vnc_password=?,
 		spice_user=?,spice_host=?,spice_password=?,rdp_host=?,rdp_user=?,rdp_password=?,
 		rustdesk_host=?,rustdesk_port=?,rustdesk_password=?,updated_at=? WHERE id=?`,
 		cur.IP, cur.OS, cur.SSHUser, cur.SSHPort, cur.RDPPort, cur.SpicePort,
-		cur.RustdeskID, cur.Notes,
+		cur.RustdeskID, cur.Notes, cur.Owner,
 		cur.SSHHost, cur.SSHPass, cur.VNCUser, cur.VNCHost, cur.VNCPort, cur.VNCPass,
 		cur.SpiceUser, cur.SpiceHost, cur.SpicePass, cur.RDPHost, cur.RDPUser, cur.RDPPass,
 		cur.RustdeskHost, cur.RustdeskPort, cur.RustdeskPass, now(), id)

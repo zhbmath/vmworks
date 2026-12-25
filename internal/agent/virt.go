@@ -1623,6 +1623,32 @@ func qgaOSInfo(ctx context.Context, name string, timeout time.Duration) (string,
 	return parseOSInfo(out)
 }
 
+// qgaVersion 通过 guest-info 读取 guest 内 qemu-guest-agent 的版本（例如 8.2.2）。
+func qgaVersion(ctx context.Context, name string, timeout time.Duration) string {
+	out, err := runVirsh(ctx, "qemu-agent-command", name, "--timeout", strconv.Itoa(int(timeout.Seconds())), `{"execute":"guest-info"}`)
+	if err != nil {
+		return ""
+	}
+	return parseQGAVersion(out)
+}
+
+// parseQGAVersion 解析 guest-info 的返回，兼容 virsh 的 {"return":{...}} 与 PVE 的扁平结构。
+func parseQGAVersion(raw string) string {
+	type guestInfo = struct {
+		Version string `json:"version"`
+	}
+	var rep struct {
+		Return *guestInfo `json:"return"`
+	}
+	var r guestInfo
+	if err := json.Unmarshal([]byte(raw), &rep); err == nil && rep.Return != nil {
+		r = *rep.Return
+	} else if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(r.Version)
+}
+
 // parseOSInfo 解析 guest-get-osinfo 的返回，得到展示用的系统名称与类别（linux / windows）。
 func parseOSInfo(raw string) (string, string) {
 	// virsh qemu-agent-command 返回 {"return":{...}}，PVE 的 qm agent 直接返回 {...}，两种都要兼容。

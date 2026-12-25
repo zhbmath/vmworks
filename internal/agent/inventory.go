@@ -191,6 +191,8 @@ func vmDetail(ctx context.Context, name string) protocol.VM {
 			if info, _ := qgaOSInfo(ctx, name, 3*time.Second); info != "" {
 				v.OS = info
 			}
+			// guest-info 顺带拿到 guest 内 qemu-guest-agent 的版本，供控制台展示
+			v.QGAVersion = qgaVersion(ctx, name, 3*time.Second)
 		}
 	}
 	if v.VNCPort <= 0 {

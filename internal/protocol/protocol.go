@@ -135,6 +135,8 @@ type VM struct {
 	NICs       []NIC     `json:"nics,omitempty"`     // 网卡明细：型号 / MAC / 网桥
 	QGA        bool      `json:"qga"`                // 是否已配置 qemu-guest-agent 通道
 	QGARunning bool      `json:"qga_running"`        // guest 内 agent 是否真的在运行（guest-ping 通）
+	// QGAVersion 是 guest 内 qemu-guest-agent 的版本（来自 guest-info），拿不到时为空。
+	QGAVersion string    `json:"qga_version,omitempty"`
 	HostDevs   []HostDev `json:"hostdevs,omitempty"` // 直通给虚机的宿主机设备（PCI 显卡等）
 }
 

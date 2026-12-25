@@ -735,6 +735,7 @@ function vmsTable(list) {
   return `<div class="table-wrap"><table class="table"><thead><tr>
       <th>${esc(t('vms.name'))}</th><th>${esc(t('vms.state'))}</th><th>${esc(t('vms.node'))}</th>
       <th>${esc(t('vms.vcpus'))}</th><th>${esc(t('vms.memory'))}</th><th>${esc(t('vms.ip'))}</th>
+      <th>${esc(t('vms.owner'))}</th><th>${esc(t('vms.qga_version'))}</th>
       <th style="width:210px">${esc(t('vms.actions'))}</th>
     </tr></thead><tbody>
     ${list
@@ -748,6 +749,12 @@ function vmsTable(list) {
           <td class="small">${v.vcpus || '—'}</td>
           <td class="small">${fmtMem(v.memory_mb)}</td>
           <td class="mono small">${esc(v.ip || '—')}</td>
+          <td class="small">${
+            v.owner
+              ? `<span class="badge badge-running">${esc(t('vms.owner_assigned'))}</span> <span class="mono">${esc(v.owner)}</span>`
+              : `<span class="mute">${esc(t('vms.owner_none'))}</span>`
+          }</td>
+          <td class="small mono">${esc(v.qga_version || '—')}</td>
           <td class="actions" data-stop="1">
             <button class="btn btn-sm" data-act="vm-connect" data-id="${esc(v.id)}" ${v.template ? 'disabled' : ''}>${esc(t('vms.connect'))}</button>
             <button class="btn btn-sm" data-act="vm-terminal" data-id="${esc(v.id)}" ${(v.ip || v.ssh_host) && !v.template ? '' : 'disabled'} title="${esc(t('vms.terminal_hint'))}">${esc(t('vms.terminal'))}</button>
@@ -1708,6 +1715,7 @@ async function vmView() {
           <div class="row tight" style="margin-top:14px;align-items:flex-end;gap:12px">
             <div class="field" style="width:200px;margin:0"><label>${esc(t('conn.field_ip'))}</label><input type="text" id="vm-ip" value="${esc(vm.ip || '')}" placeholder="192.168.122.10" /></div>
             <div class="field" style="width:220px;margin:0"><label>${esc(t('conn.field_os'))}</label><input type="text" id="vm-os" value="${esc(vm.os || '')}" placeholder="ubuntu 22.04" /></div>
+            <div class="field" style="width:180px;margin:0"><label>${esc(t('vms.owner'))}</label><input type="text" id="vm-owner" value="${esc(vm.owner || '')}" placeholder="${esc(t('vms.owner_ph'))}" /></div>
             <button class="btn btn-primary btn-sm" data-act="vm-save-settings" data-id="${esc(vm.id)}" style="margin-left:auto">${esc(t('action.save'))}</button>
           </div>
         </div>
@@ -2619,6 +2627,7 @@ async function saveVMSettings(id) {
         rustdesk_port: num('#conn-rd-port'),
         rustdesk_password: val('#conn-rd-pass'),
         rustdesk_id: val('#conn-rd-id'),
+        owner: val('#vm-owner'),
       },
     });
     toast(t('conn.saved'));
