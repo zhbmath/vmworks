@@ -256,6 +256,55 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
   display: grid; place-items: center;
 }
 
+/* 顶栏账号下拉菜单：账号 / 设置 / 在线帮助 / 关于 / 退出登录 收拢成一个入口 */
+.usermenu { position: relative; }
+.usermenu-trigger { font-family: inherit; cursor: pointer; }
+.usermenu-trigger:hover, .usermenu.open .usermenu-trigger { background: rgba(255, 255, 255, .1); color: var(--text); }
+.usermenu-trigger .ico { width: 9px; height: 9px; flex: none; opacity: .7; }
+.usermenu-list {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 60;
+  min-width: 172px;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .45);
+}
+.usermenu.open .usermenu-list { display: block; }
+.usermenu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+.usermenu-item:hover { background: rgba(255, 255, 255, .07); color: var(--text); }
+.usermenu-item .ico { width: 14px; height: 14px; flex: none; opacity: .85; }
+.usermenu-danger:hover { background: rgba(255, 92, 92, .14); color: #ff9b9b; }
+.usermenu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+
+/* 关于对话框 */
+.about-box { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 16px 8px 4px; text-align: center; }
+.about-logo { width: 44px; height: 44px; }
+.about-name { font-size: 15px; font-weight: 700; }
+.about-ver { font-size: 12px; color: var(--text-mute); }
+.about-desc { max-width: 340px; margin-top: 4px; font-size: 12px; line-height: 1.6; color: var(--text-dim); }
+.about-links { display: flex; gap: 14px; margin-top: 8px; font-size: 12.5px; }
+
 .lang-switch { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .lang-switch button {
   background: transparent; border: 0; color: var(--text-mute);
@@ -296,12 +345,14 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 10px;
+  /* 与右侧 .tabbar 保持同高、同内边距、同底色，左右两个标题栏才对得齐 */
+  height: 36px;
+  padding: 0 8px;
   font-size: 11.5px;
   color: var(--text-mute);
   letter-spacing: .2px;
   border-bottom: 1px solid var(--border);
+  background: var(--panel);
   flex: none;
 }
 .sidebar-head .btn { margin-left: auto; }

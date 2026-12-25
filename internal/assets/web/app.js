@@ -52,6 +52,8 @@ const ICON = {
   caret: '<svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5 11 8l-5 4.5"/></svg>',
   eye: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.6 8S4 3.9 8 3.9 14.4 8 14.4 8 12 12.1 8 12.1 1.6 8 1.6 8Z"/><circle cx="8" cy="8" r="1.7"/></svg>',
   help: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M6.3 6.2a1.8 1.8 0 0 1 3.4.7c0 1.2-1.7 1.5-1.7 2.6"/><circle cx="8" cy="11.6" r=".6" fill="currentColor" stroke="none"/></svg>',
+  info: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v4"/><circle cx="8" cy="4.9" r=".65" fill="currentColor" stroke="none"/></svg>',
+  logout: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6.4 2.6H3.4a1 1 0 0 0-1 1v8.8a1 1 0 0 0 1 1h3"/><path d="M10.2 5.2 13 8l-2.8 2.8"/><path d="M13 8H6.2"/></svg>',
 };
 
 /* ---------------- 基础工具 ---------------- */
@@ -220,10 +222,18 @@ function buildShell() {
             <button data-act="lang" data-lang="zh" class="${LANG === 'zh' ? 'active' : ''}">中文</button>
             <button data-act="lang" data-lang="en" class="${LANG === 'en' ? 'active' : ''}">EN</button>
           </div>
-          <span class="user-chip"><span class="avatar">${esc(String(u.username || 'a').slice(0, 1).toUpperCase())}</span>${esc(u.username || '')}</span>
-          <button class="btn btn-ghost btn-sm" data-act="sel-settings" title="${esc(t('tree.settings'))}">${ICON.gear}<span>${esc(t('tree.settings'))}</span></button>
-          <a class="btn btn-ghost btn-sm" href="${HELP_URL}" target="_blank" rel="noopener noreferrer" title="${esc(t('ui.help'))}" aria-label="${esc(t('ui.help'))}">${ICON.help}<span>${esc(t('ui.help'))}</span></a>
-          <button class="btn btn-ghost btn-sm" data-act="logout">${esc(t('action.logout'))}</button>
+          <div class="usermenu" id="usermenu">
+            <button class="user-chip usermenu-trigger" data-act="user-menu" aria-haspopup="menu" aria-expanded="false" title="${esc(t('ui.account'))}">
+              <span class="avatar">${esc(String(u.username || 'a').slice(0, 1).toUpperCase())}</span><span class="usermenu-name">${esc(u.username || '')}</span>${ICON.caret}
+            </button>
+            <div class="usermenu-list" role="menu">
+              <button class="usermenu-item" role="menuitem" data-act="sel-settings">${ICON.gear}<span>${esc(t('tree.settings'))}</span></button>
+              <a class="usermenu-item" role="menuitem" href="${HELP_URL}" target="_blank" rel="noopener noreferrer">${ICON.help}<span>${esc(t('ui.help'))}</span></a>
+              <button class="usermenu-item" role="menuitem" data-act="about">${ICON.info}<span>${esc(t('ui.about'))}</span></button>
+              <div class="usermenu-sep"></div>
+              <button class="usermenu-item usermenu-danger" role="menuitem" data-act="logout">${ICON.logout}<span>${esc(t('action.logout'))}</span></button>
+            </div>
+          </div>
         </div>
       </header>
       <div class="workspace" id="workspace" style="--sidebar-w:${state.sidebarW}px">
@@ -2149,6 +2159,26 @@ function openModal(opts) {
   return root;
 }
 
+// openAbout 打开「关于」对话框：展示当前版本、发布记录与中文说明入口。
+function openAbout() {
+  const ver = (state.meta && state.meta.version) || '';
+  openModal({
+    title: t('ui.about'),
+    body: `
+      <div class="about-box">
+        <img class="about-logo" src="/logo.png" alt="vmworks" />
+        <div class="about-name">vmworks</div>
+        <div class="about-ver">${esc(ver)}</div>
+        <div class="about-desc">${esc(t('about.desc'))}</div>
+        <div class="about-links">
+          <a href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${esc(t('about.releases'))}</a>
+          <a href="${HELP_URL}" target="_blank" rel="noopener noreferrer">${esc(t('about.docs'))}</a>
+        </div>
+      </div>`,
+    footer: `<button class="btn btn-primary" data-act="close-modal">${esc(t('action.close'))}</button>`,
+  });
+}
+
 async function openAddNode() {
   openModal({
     title: t('nodes.add'),
@@ -3016,6 +3046,9 @@ function stopAutoRefresh() {
 /* ---------------- 交互绑定 ---------------- */
 
 document.addEventListener('click', async (ev) => {
+  // 点击账号下拉菜单以外的区域时收起菜单
+  const um = $('#usermenu');
+  if (um && um.classList.contains('open') && !ev.target.closest('#usermenu')) um.classList.remove('open');
   const target = ev.target.closest('[data-act]');
   if (!target) return;
   // 表格行内的按钮不应触发行的选中
@@ -3139,6 +3172,7 @@ document.addEventListener('click', async (ev) => {
       select('vm', id);
       break;
     case 'sel-settings':
+      if (um) um.classList.remove('open');
       select('settings', '');
       break;
     case 'sel-storage':
@@ -3205,6 +3239,19 @@ document.addEventListener('click', async (ev) => {
       setLang(target.dataset.lang);
       buildShell();
       render();
+      break;
+    case 'user-menu': {
+      const menu = $('#usermenu');
+      if (menu) {
+        menu.classList.toggle('open');
+        const trig = menu.querySelector('.usermenu-trigger');
+        if (trig) trig.setAttribute('aria-expanded', menu.classList.contains('open') ? 'true' : 'false');
+      }
+      break;
+    }
+    case 'about':
+      if (um) um.classList.remove('open');
+      openAbout();
       break;
     case 'logout':
       try {
