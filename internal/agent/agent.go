@@ -61,6 +61,7 @@ type Agent struct {
 	upMu          sync.Mutex // 串行化自动升级
 	lastUpgrade   time.Time
 	upTries       int
+	lastWant      string // 上次尝试升级到的目标版本，用于版本变化时重置退避
 }
 
 // New 创建 agent。

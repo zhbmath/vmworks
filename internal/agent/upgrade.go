@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	upgradeCooldown = 30 * time.Minute // 自动升级的重试冷却
-	upgradeMaxTries = 3                // 单进程内最多尝试次数，避免版本异常时反复重启
-	minAgentSize    = 1 << 20          // 下载内容小于 1MB 视为异常
+	upgradeCooldown  = 30 * time.Minute // 自动升级首次失败后的冷却，之后按倍数退避
+	upgradeBackoffTo = 4 * time.Hour    // 退避上限：再久也会重试一次，不会永久放弃
+	minAgentSize     = 1 << 20          // 下载内容小于 1MB 视为异常
 )
 
 // needUpdate 判断 agent 本地版本是否需要升级到服务端版本。
@@ -134,11 +134,25 @@ func (a *Agent) updatePeriod() time.Duration {
 func (a *Agent) selfUpgrade(want string) {
 	a.upMu.Lock()
 	defer a.upMu.Unlock()
-	if a.upTries >= upgradeMaxTries {
-		return
+	// 目标版本变化（服务端又发布了新版本）时重置退避，立刻重试一次
+	if want != a.lastWant {
+		a.lastWant = want
+		a.upTries = 0
+		a.lastUpgrade = time.Time{}
 	}
-	if !a.lastUpgrade.IsZero() && time.Since(a.lastUpgrade) < upgradeCooldown {
-		return
+	// 失败后按 30m → 1h → 2h → 4h 退避重试；不再设「最多尝试 N 次」的硬上限，
+	// 否则一旦早期几次失败（服务端重启中、下载超时等）就会永久停在旧版本。
+	if !a.lastUpgrade.IsZero() {
+		wait := upgradeCooldown
+		for i := 0; i < a.upTries && wait < upgradeBackoffTo; i++ {
+			wait *= 2
+		}
+		if wait > upgradeBackoffTo {
+			wait = upgradeBackoffTo
+		}
+		if time.Since(a.lastUpgrade) < wait {
+			return
+		}
 	}
 	a.lastUpgrade = time.Now()
 	a.upTries++
