@@ -642,9 +642,8 @@ function toolbarHTML() {
     const on = !!n.online;
     const pve = String(n.hypervisor || '').toLowerCase() === 'pve';
     return `<button class="btn btn-sm" data-act="node-terminal" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.terminal'))}</button>
-      <button class="btn btn-sm" data-act="node-exec" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.exec'))}</button>
-      <button class="btn btn-sm" data-act="node-inventory" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('nodes.inventory'))}</button>
-      <button class="btn btn-sm" data-act="create-vm" data-id="${esc(id)}" ${on && !pve ? '' : 'disabled'} title="${pve ? esc(t('vms.create_pve_hint')) : ''}">+ ${esc(t('vms.create'))}</button>
+      <button class="btn btn-primary btn-sm" data-act="create-vm" data-id="${esc(id)}" ${on && !pve ? '' : 'disabled'} title="${pve ? esc(t('vms.create_pve_hint')) : ''}">+ ${esc(t('vms.create'))}</button>
+      <button class="btn btn-sm btn-danger" data-act="node-destroy-vm" data-id="${esc(id)}" ${on ? '' : 'disabled'}>${esc(t('vms.destroy_vm'))}</button>
       <button class="btn btn-sm btn-danger" data-act="node-delete" data-id="${esc(id)}" data-name="${esc(n.name || '')}">${esc(t('action.delete'))}</button>`;
   }
   if (t2 === 'vm') {
@@ -2654,6 +2653,25 @@ async function doCreateVM() {
   }
 }
 
+// openNodeVMDestroy 从节点销毁单台虚机：libvirt 执行 virsh undefine，磁盘保留。
+function openNodeVMDestroy(nodeID) {
+  const vms = state.vms.filter((v) => v.node_id === nodeID && !v.template);
+  if (!vms.length) {
+    toast(t('vms.destroy_none'), true);
+    return;
+  }
+  openModal({
+    title: t('vms.destroy_vm'),
+    body: `
+      <div class="field"><label>${esc(t('vms.name'))}</label>
+        <select id="destroy-vm-id">${vms.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.state || '—')}</option>`).join('')}</select>
+      </div>
+      <p class="hint">${esc(t('vms.destroy_node_hint'))}</p>`,
+    footer: `<button class="btn" data-act="close-modal">${esc(t('action.cancel'))}</button>
+      <button class="btn btn-danger" data-act="node-destroy-confirm">${esc(t('vms.destroy_vm'))}</button>`,
+  });
+}
+
 // openVMDelete 打开删除虚拟机弹窗（保留磁盘 / 彻底删除）。
 function openVMDelete(id, name) {
   const diskinfo = (state.vms.find((v) => v.id === id) || {}).disks || [];
@@ -3575,6 +3593,15 @@ document.addEventListener('click', async (ev) => {
       select('dc', '');
       setTab('nodes');
       break;
+    case 'node-destroy-vm':
+      openNodeVMDestroy(id);
+      break;
+    case 'node-destroy-confirm': {
+      const vmID = $('#destroy-vm-id')?.value;
+      const vm = state.vms.find((v) => v.id === vmID);
+      if (vm) await removeVM(vm.id, vm.name, false);
+      break;
+    }
     case 'node-terminal':
       openNodeTerminal(id);
       break;
