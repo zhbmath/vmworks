@@ -359,9 +359,9 @@ textarea { resize: vertical; min-height: 88px; font-family: var(--mono); font-si
 .sidebar-head .btn { margin-left: auto; flex: none; }
 .sidebar-head .tree-sort {
   margin-left: auto;
-  width: 76px;
+  width: 108px;
   min-width: 0;
-  flex: 0 1 76px;
+  flex: 0 1 108px;
   height: 20px;
   padding: 0 1px;
   font-size: 11px;

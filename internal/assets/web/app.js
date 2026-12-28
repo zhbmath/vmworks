@@ -826,7 +826,7 @@ function vmsTable(list) {
       <th>${esc(t('vms.name'))}</th><th>${esc(t('vms.state'))}</th><th>${esc(t('vms.node'))}</th>
       <th>${esc(t('vms.vcpus'))}</th><th>${esc(t('vms.memory'))}</th><th>${esc(t('vms.ip'))}</th>
       <th>${esc(t('vms.os'))}</th><th>${esc(t('vms.owner'))}</th><th>${esc(t('vms.qga_version'))}</th>
-      <th style="width:210px">${esc(t('vms.actions'))}</th>
+      <th style="width:250px">${esc(t('vms.actions'))}</th>
     </tr></thead><tbody>
     ${list
       .map((v) => {
@@ -852,9 +852,8 @@ function vmsTable(list) {
             ${
               v.template
                 ? `<button class="btn btn-sm" disabled title="${esc(t('vms.template_hint'))}">${esc(t('vms.template'))}</button>`
-                : running
-                ? `<button class="btn btn-sm" data-act="vm-action" data-id="${esc(v.id)}" data-vm-action="shutdown">${esc(t('vms.shutdown'))}</button>`
-                : `<button class="btn btn-sm" data-act="vm-action" data-id="${esc(v.id)}" data-vm-action="start">${esc(t('vms.start'))}</button>`
+                : `<button class="btn btn-sm" data-act="vm-action" data-id="${esc(v.id)}" data-vm-action="start" ${running ? 'disabled' : ''}>${esc(t('vms.start'))}</button>
+                   <button class="btn btn-sm" data-act="vm-action" data-id="${esc(v.id)}" data-vm-action="shutdown" ${running ? '' : 'disabled'}>${esc(t('vms.shutdown'))}</button>`
             }
           </td></tr>`;
       })
